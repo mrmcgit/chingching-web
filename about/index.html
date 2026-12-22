@@ -125,6 +125,17 @@
   <p class="cta"><a class="get" href="https://apps.apple.com/app/ching-ching/id1622965914" target="_blank" rel="noopener">Get Ching Ching on the App Store</a></p>
   <p>No iPhone? <a href="/">View any wallet on the web</a>.</p>
 
+  <section id="guides" data-app-hide hidden>
+    <h2>Guides and comparisons</h2>
+    <ul>
+      <li><a href="/best-hex-stake-tracker/">Best HEX stake trackers, compared</a></li>
+      <li><a href="/best-pulsechain-portfolio-tracker/">Best PulseChain portfolio trackers, compared</a></li>
+      <li><a href="/ching-ching-or-hex-stake-analyzer/">Ching Ching or HEX Stake Analyzer</a></li>
+      <li><a href="/how-to-see-your-hex-stakes-from-your-wallet-address/">How to see your HEX stakes from just your wallet address</a></li>
+      <li><a href="/how-to-track-liquidity-pool-positions-on-pulsechain/">How to track your liquidity pool positions on PulseChain</a></li>
+    </ul>
+  </section>
+
   <nav class="foot" aria-label="Ching Ching">
     <a href="/support/">Support</a>
     <a href="/privacy/">Privacy</a>
@@ -138,10 +149,14 @@
   const b = document.getElementById('siteNavBtn'), m = document.getElementById('siteNavMenu');
   b.addEventListener('click', e => { e.stopPropagation(); const open = m.classList.toggle('hidden') === false; b.setAttribute('aria-expanded', open); });
   document.addEventListener('click', () => { m.classList.add('hidden'); b.setAttribute('aria-expanded', 'false'); });
-  // Same embed rule as the home page: LP Yield stays hidden inside the iOS app.
+  // Same embed rule as the home page: LP Yield and the guides stay hidden inside the iOS app.
   let embedded = new URLSearchParams(location.search).get('embed') === '1';
   try { if (embedded) sessionStorage.setItem('ccEmbed', '1'); else embedded = sessionStorage.getItem('ccEmbed') === '1'; } catch (_) { /* storage blocked */ }
-  if (!embedded) document.querySelectorAll('a[data-app-hide]').forEach(a => { a.hidden = false; });
+  if (!embedded) {
+    document.querySelectorAll('[data-app-hide]').forEach(a => { a.hidden = false; });
+    // Hidden when the browser first looked for #guides, so go there now.
+    if (location.hash === '#guides') document.getElementById('guides').scrollIntoView();
+  }
 })();
 </script>
 </body>

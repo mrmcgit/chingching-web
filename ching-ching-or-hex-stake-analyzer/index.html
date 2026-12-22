@@ -1,0 +1,119 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ching Ching or HEX Stake Analyzer for HEX Stakes</title><meta name="description" content="Two free, read-only ways to watch HEX stakes from an address: an iPhone app and a browser page. Where each is stronger, and who should pick which."><link rel="canonical" href="https://chingching.xyz/ching-ching-or-hex-stake-analyzer/">
+<meta name="apple-itunes-app" content="app-id=1622965914">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:site_name" content="Ching Ching">
+<meta property="og:image" content="https://chingching.xyz/og/home.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://chingching.xyz/og/home.jpg">
+<meta property="og:type" content="article"><meta property="og:title" content="Ching Ching or HEX Stake Analyzer for HEX Stakes"><meta property="og:description" content="Two free, read-only ways to watch HEX stakes from an address: an iPhone app and a browser page. Where each is stronger, and who should pick which."><meta property="og:url" content="https://chingching.xyz/ching-ching-or-hex-stake-analyzer/">
+<style>:root{--bg:#0a0a0f;--card:#14141c;--ink:#e8e8e8;--muted:#a5a8b3;--line:#2a2a36;--accent:#9b8cff;--on:#0a0a0f;--soft:#1d1b30;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;--head:inherit;--weight:800;--track:-.02em;--r:22px;--hero:radial-gradient(50% 80% at 85% 0,rgba(226,46,187,.35) 0,transparent 70%),radial-gradient(60% 90% at 20% 0,rgba(72,84,255,.45) 0,transparent 70%),#0a0a0f;--hero-ink:#fff;--hero-soft:rgba(255,255,255,.8);--panel:rgba(255,255,255,.1);--panel-line:rgba(255,255,255,.18)}*{box-sizing:border-box}body{margin:0;background:var(--bg)}
+.best{background:var(--bg);color:var(--ink);font:17px/1.62 var(--font);-webkit-font-smoothing:antialiased}
+.best .in{width:min(1080px,100% - 40px);margin-inline:auto}.best p,.best li{overflow-wrap:anywhere}
+.best h1,.best h2,.best h3{font-family:var(--head);font-weight:var(--weight);letter-spacing:var(--track);line-height:1.1;text-wrap:balance;margin:0}
+.best h2{font-size:clamp(1.7rem,3.6vw,2.5rem);margin:0 0 18px}.best section{padding:clamp(44px,6vw,76px) 0 0}
+.best p{margin:0 0 12px;text-wrap:pretty}.best a{color:var(--accent);text-underline-offset:3px}.best img{display:block}
+.best :focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:8px}
+.hero{background:var(--hero);color:var(--hero-ink);padding:clamp(40px,7vw,84px) 0 clamp(36px,5vw,64px)}
+.hero .in{display:grid;gap:clamp(28px,4vw,56px)}.hero h1{font-size:clamp(2.2rem,5.4vw,3.9rem);margin:0 0 20px}
+.hero .when{font-size:.86rem;font-weight:600;margin:0 0 14px;color:var(--hero-soft)}.hero .lead{color:var(--hero-soft);font-size:1.08rem;max-width:62ch}
+.hero :focus-visible{outline-color:currentColor}
+.quick{list-style:none;margin:0;padding:8px;border-radius:var(--r);background:var(--panel);border:1px solid var(--panel-line);align-self:start}
+.quick a{display:grid;grid-template-columns:22px 46px 1fr;gap:12px;align-items:center;padding:10px;border-radius:14px;color:inherit;text-decoration:none}
+.quick a:hover{background:var(--panel)}.quick b{display:block;line-height:1.25}.quick small{display:block;color:var(--hero-soft);font-size:.84rem;line-height:1.35;margin-top:2px}
+.quick i{font:600 1.05rem var(--head);text-align:center}.ico{width:46px;height:46px;border-radius:11px;box-shadow:0 0 0 1px rgba(127,127,127,.22)}
+.letter{display:grid;place-items:center;background:var(--soft);color:var(--accent);font:700 1.2rem var(--head)}
+@media(min-width:900px){.hero .in{grid-template-columns:1.15fr 1fr}}
+.app{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:clamp(18px,3vw,32px);margin:0 0 22px;scroll-margin-top:90px;display:grid;gap:22px}
+.app.one{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 26px 60px -34px var(--accent)}
+.app header{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin-bottom:18px}.app header .ico{width:68px;height:68px;border-radius:16px}
+.app h3{font-size:clamp(1.35rem,2.4vw,1.75rem)}.facts{color:var(--muted);font-size:.9rem;margin:5px 0 0!important}
+.app .know{background:var(--soft);border-radius:14px;padding:12px 16px;font-size:.97rem}.app .price{color:var(--muted);font-size:.93rem}
+.app .score{display:flex;align-items:center;gap:12px;font-size:.9rem;color:var(--muted);margin:16px 0}.app .score i{flex:0 1 190px;height:8px;border-radius:9px;background:var(--line);overflow:hidden}
+.app .score i::after{content:"";display:block;height:100%;width:var(--w);background:var(--accent);border-radius:9px}
+.btn{display:inline-block;font-weight:700;border-radius:99px;padding:12px 22px;text-decoration:none;border:1.5px solid var(--accent)}.best .one .btn{background:var(--accent);color:var(--on)}
+.shots{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px;align-items:start}
+.shots img{flex:0 0 auto;width:clamp(132px,38vw,168px);height:auto;border-radius:18px;scroll-snap-align:start;box-shadow:0 0 0 1px rgba(127,127,127,.2)}.shots img.wide{width:min(320px,80vw)}
+@media(min-width:900px){.app.pics{grid-template-columns:1fr auto;gap:34px}.app .shots{max-width:500px}.shots img{width:156px}}
+.how{padding:0;margin:0;list-style:none;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));counter-reset:c}
+.how li{border-top:2px solid var(--accent);padding:12px 0 0;counter-increment:c}.how li::before{content:counter(c);font:700 1.1rem var(--head);color:var(--accent)}.how b{display:block;line-height:1.3;margin:2px 0 4px}.how span{color:var(--muted);font-size:.95rem}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}.best table{border-collapse:separate;border-spacing:0;width:100%;font-size:.9rem;line-height:1.45}
+.best th,.best td{text-align:left;vertical-align:top;padding:14px;border-bottom:1px solid var(--line);min-width:158px}.best tbody th{min-width:140px;position:sticky;left:0;background:var(--card);z-index:1}
+.best tr:last-child>*{border-bottom:0}.best thead th{background:var(--soft)}.best thead th:first-child{position:sticky;left:0;z-index:2}.best td small{display:block;color:var(--muted);margin-top:5px}
+.mark{font-weight:700;white-space:nowrap;text-decoration:none!important}.mark::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--accent);margin-right:7px;vertical-align:-1px}
+.mark:hover{text-decoration:underline!important}.mark.yes::before{background:var(--accent)}.mark.partly::before{background:linear-gradient(90deg,var(--accent) 50%,transparent 50%)}.mark.no,.mark.unsaid{color:var(--muted)}.mark.no::before{border-color:var(--muted)}.mark.unsaid::before{border:2px dashed var(--muted)}
+.advice{display:grid;gap:26px 44px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}.advice h2{font-size:clamp(1.3rem,2.4vw,1.6rem);margin-bottom:10px}
+.faq{max-width:800px}.faq details{border-bottom:1px solid var(--line)}.faq summary{cursor:pointer;font-weight:700;padding:16px 0;font-size:1.06rem}.faq details p{color:var(--muted)}
+.more ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:10px}.more a{display:block;background:var(--soft);border-radius:14px;padding:10px 16px;font-weight:600;text-decoration:none}
+.about{margin-top:clamp(44px,6vw,76px);border-top:1px solid var(--line);padding:28px 0 52px}.about h2{font-size:1.15rem;margin-bottom:8px}.about p{max-width:76ch;font-size:.97rem}.pair{display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}.pair .app{margin:0;align-content:start}.best .pair .app.pics{grid-template-columns:1fr}.best .pair .shots{max-width:none}
+.vs td{width:40%}.vs td.up{background:var(--soft)}.vs td.up::before{content:"Better here";display:block;color:var(--accent);font-weight:700;font-size:.8rem;margin-bottom:4px}.vs td a{font-size:.82rem;display:inline-block;margin-top:6px}
+@media(max-width:699px){.best .vs,.vs thead,.vs tbody{display:block}.vs tr{display:grid;grid-template-columns:1fr 1fr}.best .vs th,.best .vs td{min-width:0;width:auto;position:static;overflow-wrap:anywhere}.best .vs thead th:first-child{display:none}.best .vs tbody th{grid-column:1/-1;border-bottom:0;padding-bottom:4px}}
+.steps{list-style:none;padding:0;margin:0;counter-reset:s;max-width:800px}.steps li{counter-increment:s;display:grid;grid-template-columns:44px 1fr;gap:16px;padding:0 0 26px}.steps li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--soft);color:var(--accent);font:700 1.15rem var(--head)}.steps h3{font-size:1.25rem;margin:9px 0 8px}
+.srcs{padding-left:20px;max-width:76ch}.srcs li{margin-bottom:8px}.hero .in.solo{grid-template-columns:1fr}.hero .solo h1{max-width:20ch}.quick a{grid-template-columns:46px 1fr}</style><script type="application/ld+json">[{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is HEX Stake Analyzer an app?", "acceptedAnswer": {"@type": "Answer", "text": "Its pages describe a web page that runs in your browser. A page can be added to a phone's home screen, but it is not a phone app on the App Store."}}, {"@type": "Question", "name": "Do either of them need my seed phrase?", "acceptedAnswer": {"@type": "Answer", "text": "No. Both read a public address. A site that asks for seed words is a scam, according to HEX's own security page."}}, {"@type": "Question", "name": "Is Ching Ching free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. It has no subscription, and the listing offers optional tips."}}, {"@type": "Question", "name": "Does Ching Ching read HSI stakes?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Its App Store screenshots name HSI stakes. HTT stakes are not mentioned, and HEX Stake Analyzer reads those."}}]}]</script><style>
+  .cc-top { position:relative; background:#0a0a0f; border-bottom:1px solid rgba(255,255,255,0.06); font:600 13px/1.4 -apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,sans-serif; }
+  .cc-top .bar { width:min(1080px,100% - 40px); margin-inline:auto; height:62px; display:flex; align-items:center; gap:14px; }
+  .cc-top .brand { display:flex; align-items:center; gap:10px; color:#e8e8e8; text-decoration:none; font-weight:700; }
+  .cc-top .brand img { width:28px; height:28px; border-radius:7px; display:block; }
+  .site-nav { position:relative; z-index:100; }
+  .site-nav-btn { width:34px; height:34px; border:1px solid rgba(255,255,255,0.14); border-radius:9px; background:rgba(255,255,255,0.05); color:#e8e8e8; cursor:pointer; font-size:15px; line-height:1; }
+  .site-nav-btn:active { transform:scale(0.94); }
+  .site-nav-menu { position:absolute; top:40px; left:0; min-width:156px; padding:6px; background:#181826; border:1px solid rgba(255,255,255,0.12); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,0.5); z-index:100; }
+  .site-nav-menu a { display:block; padding:9px 12px; border-radius:8px; color:#e8e8e8; text-decoration:none; font-weight:700; font-size:13px; }
+  .site-nav-menu a:hover { background:rgba(255,255,255,0.08); }
+  .site-nav-menu.hidden, .site-nav-menu a[hidden] { display:none; }
+  .cc-foot { width:min(1080px,100% - 40px); margin:0 auto; padding:18px 0 48px; border-top:1px solid rgba(255,255,255,0.06); display:flex; flex-wrap:wrap; gap:6px 16px; font:600 13px/1.65 -apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,sans-serif; }
+  .cc-foot a { color:#9b8cff; text-decoration:none; }
+  .cc-foot a:hover { color:#b0a0ff; }
+  .cc-foot .copy { color:#8a8a9a; margin-left:auto; font-weight:400; }
+</style>
+</head><body>
+<div class="cc-top"><div class="bar">
+  <div class="site-nav">
+    <button class="site-nav-btn" id="siteNavBtn" aria-label="Menu" aria-expanded="false">&#9776;</button>
+    <nav class="site-nav-menu hidden" id="siteNavMenu">
+      <a href="/arcade/">Arcade</a>
+      <a href="/oceanomics/">Oceanomics</a>
+      <a href="/">Portfolio</a>
+      <a href="/year/">Year in Review</a>
+      <a href="/yield/" data-app-hide hidden>LP Yield</a>
+    </nav>
+  </div>
+  <a class="brand" href="/"><img src="/logo.png" alt="" width="28" height="28">Ching Ching</a>
+</div></div>
+<main class="best">
+<div class="hero"><div class="in"><div><p class="when">Two apps compared, 20 December 2026</p><h1>Ching Ching or HEX Stake Analyzer</h1><div class="lead"><p>Both are free and both read HEX stakes from a public address, with nothing to connect or sign. HEX Stake Analyzer is a browser page that goes deeper on each stake, and it is open source. Ching Ching is an iPhone app with widgets and calendar reminders. If you do your stake sums at a computer, the page is probably the better pick. If you want a glance on your phone, read on.</p></div></div>
+<ol class="quick"><li><a href="#ching-ching"><img class="ico" src="img/ching-ching-icon.webp" width="160" height="160" alt=""><span><b>Ching Ching</b><small>you want your HEX stakes, end dates and a widget on an iPhone</small></span></a></li><li><a href="#hex-stake-analyzer"><span class="ico letter" aria-hidden="true">H</span><span><b>HEX Stake Analyzer</b><small>you want deep stake figures in a browser, from a tool you can read the code of</small></span></a></li></ol></div></div>
+<div class="in"><section><h2>Point by point</h2><div class="scroll" tabindex="0" role="group" aria-label="Comparison table"><table class="vs"><thead><tr><th scope="col">What matters</th><th scope="col">Ching Ching</th><th scope="col">HEX Stake Analyzer</th></tr></thead><tbody><tr><th scope="row">Where you use it</th><td>An app for iPhone, iPad and Apple Watch, with home screen widgets.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td>A page that runs in a browser. Its pages describe no phone app.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">How much it shows about each stake</th><td>Principal, yield and T-Shares for each active stake, according to its listing.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td class=up>Cost basis, unrealized and realized P&amp;L, effective APY, daily yield rate and T-Share metrics, with sortable tables and per-wallet or combined views.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">Which kinds of stake it reads</th><td>Native HEX stakes and Hedron HSI stakes, plus Icosa, COM, Liquid Loans, EARN and Flex staking. HTT stakes are not mentioned.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td>Native stakes, HSI and HTT stakes, and ended Actuator stakes tagged SELF or FORCED.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">End dates and reminders</th><td class=up>Track maturity dates and add one or all of them to your calendar. The app can also remind you on the phone.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td>A maturity calendar on the page. Calendar export and reminders are not described.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">Chains</th><td>PulseChain and Ethereum.<br><a rel="nofollow" href="https://chingching.xyz/">Source</a></td><td>PulseChain (pHEX), Ethereum (eHEX), or both at once, and it detects bridged eHEX on PulseChain.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">Looking at more than stakes</th><td class=up>Token holdings with live prices, liquidity pool positions, NFTs, chain statistics and widgets for the same address.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td>HEX stakes first. It also lists the top pools that hold HEX, with some limits it states on the page.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr><tr><th scope="row">Seeing how it works</th><td>Its source code is not published on its site or listing, as far as those pages say. Its privacy page lists what it collects and which outside services it asks.<br><a rel="nofollow" href="https://chingching.xyz/privacy/">Source</a></td><td class=up>Open source, with the code on GitHub, and a stated zero analytics and zero backend design.<br><a rel="nofollow" href="https://github.com/hexstakeanalyzer/Hex-Stake-Analyzer">Source</a></td></tr><tr><th scope="row">Cost</th><td>Free, with optional tips as in-app purchases and no subscription.<br><a rel="nofollow" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">Source</a></td><td>Free, with no ads, and an optional donation address.<br><a rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Source</a></td></tr></tbody></table></div></section><section><h2>Which one to pick</h2><div class="pair"><article class="app pics" id="ching-ching"><div>
+<header><img class="ico" src="img/ching-ching-icon.webp" width="160" height="160" alt=""><div><h3>Ching Ching</h3><p class="facts">★ 4.7 from 58 US ratings · on the App Store since 2022 · updated 16 December 2026</p></div></header>
+<p><strong>Pick it if:</strong> you want your HEX stakes, end dates and a widget on an iPhone</p><p>Paste a wallet address or a .pls name and the app lists each active HEX stake with principal, yield and T-Shares. It tracks maturity dates and can put them in your calendar. It also shows token holdings, liquidity pool positions and NFTs for the same address.</p><p class="know"><strong>Worth knowing:</strong> The full app is for iPhone, iPad and Apple Watch, with a simpler viewer on its website. It cannot start or end a stake, and it gives less detail per stake.</p><p class="price"><strong>Price:</strong> Free on the App Store, with optional tips as in-app purchases.</p>
+<a class="btn" href="https://apps.apple.com/us/app/ching-ching-portfolio/id1622965914">See it on the App Store</a></div><div class="shots" tabindex="0" role="group" aria-label="Ching Ching screenshots"><img src="img/ching-ching-1.webp" width="440" height="956" alt="Ching Ching: screenshot 1 of 3 from its App Store page" loading=lazy decoding="async"><img src="img/ching-ching-2.webp" width="440" height="956" alt="Ching Ching: screenshot 2 of 3 from its App Store page" loading=lazy decoding="async"><img src="img/ching-ching-3.webp" width="440" height="956" alt="Ching Ching: screenshot 3 of 3 from its App Store page" loading=lazy decoding="async"></div></article><article class="app" id="hex-stake-analyzer"><div>
+<header><span class="ico letter" aria-hidden="true">H</span><div><h3>HEX Stake Analyzer</h3><p class="facts">Runs in a web browser</p></div></header>
+<p><strong>Pick it if:</strong> you want deep stake figures in a browser, from a tool you can read the code of</p><p>A free, open source page. Paste one or more public addresses and it reads native, HSI and HTT stakes on PulseChain and Ethereum. It shows yield, effective APY, cost basis, T-Share figures and a maturity calendar, and lists pools that hold HEX.</p><p class="know"><strong>Worth knowing:</strong> It is a web page with no phone app, and it covers HEX only.</p><p class="price"><strong>Price:</strong> Free, with an optional tip address.</p>
+<a class="btn" rel="nofollow" href="https://hexstakeanalyzer.github.io/Hex-Stake-Analyzer/">Open the site</a></div></article></div></section><section class="advice"><div><h2>Pick HEX Stake Analyzer if</h2><p>You stake mostly from a computer, you want APY, cost basis and per-stake yield, you hold HTT stakes, or you like being able to read the code of a tool that reads your address. For most people who study their stakes in detail, it is the more complete read.</p></div><div><h2>Pick Ching Ching if</h2><p>You mostly look on your iPhone, you want the next end days in your calendar and a widget on the home screen, or you want your tokens and liquidity positions in the same place as your stakes.</p></div><div><h2>Using both is normal</h2><p>They read the same public data, so the stake numbers should agree. If they do not, check the stake on the block explorer. Both only need an address, so trying both costs nothing.</p></div><div><h2>What neither can do</h2><p>Neither starts or ends a stake. That needs the HEX contract and your own wallet, and it is a separate step from watching.</p></div></section><section class="faq"><h2>Common questions</h2><details open><summary>Is HEX Stake Analyzer an app?</summary><p>Its pages describe a web page that runs in your browser. A page can be added to a phone&#x27;s home screen, but it is not a phone app on the App Store.</p></details><details><summary>Do either of them need my seed phrase?</summary><p>No. Both read a public address. A site that asks for seed words is a scam, according to HEX&#x27;s own security page.</p></details><details><summary>Is Ching Ching free?</summary><p>Yes. It has no subscription, and the listing offers optional tips.</p></details><details><summary>Does Ching Ching read HSI stakes?</summary><p>Yes. Its App Store screenshots name HSI stakes. HTT stakes are not mentioned, and HEX Stake Analyzer reads those.</p></details></section><section class="more"><h2>Read next</h2><ul><li><a href="../how-to-see-your-hex-stakes-from-your-wallet-address/">How to see your HEX stakes from just your wallet address</a></li><li><a href="../best-hex-stake-tracker/">Best HEX stake trackers, compared</a></li></ul></section>
+<footer class="about"><h2>About this page</h2><p>We make Ching Ching. HEX Stake Analyzer is made by somebody else, and we did not try it. What each app does comes from its own listing and website, and each line links to where we read it. They were read on 20 December 2026.</p><p>Ratings, dates and prices are from Apple&#x27;s US App Store on that day and change over time. Screenshots come from each app&#x27;s App Store page. Names and pictures belong to their owners.</p></footer></div>
+</main>
+<nav class="cc-foot" aria-label="Ching Ching">
+  <a href="/about/">About</a>
+  <a href="/about/#guides">Guides</a>
+  <a href="/support/">Support</a>
+  <a href="/privacy/">Privacy</a>
+  <a href="https://apps.apple.com/app/ching-ching/id1622965914" target="_blank" rel="noopener">App Store</a>
+  <span class="copy">&copy; 2023&ndash;2026 Ching Ching</span>
+</nav>
+
+<script>
+(function(){
+  const b = document.getElementById('siteNavBtn'), m = document.getElementById('siteNavMenu');
+  b.addEventListener('click', e => { e.stopPropagation(); const open = m.classList.toggle('hidden') === false; b.setAttribute('aria-expanded', open); });
+  document.addEventListener('click', () => { m.classList.add('hidden'); b.setAttribute('aria-expanded', 'false'); });
+  // Same embed rule as the home page: LP Yield stays hidden inside the iOS app.
+  let embedded = new URLSearchParams(location.search).get('embed') === '1';
+  try { if (embedded) sessionStorage.setItem('ccEmbed', '1'); else embedded = sessionStorage.getItem('ccEmbed') === '1'; } catch (_) { /* storage blocked */ }
+  if (!embedded) document.querySelectorAll('a[data-app-hide]').forEach(a => { a.hidden = false; });
+})();
+</script>
+</body></html>
