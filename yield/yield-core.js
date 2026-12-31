@@ -63,7 +63,10 @@
       // drpc stays as the last archive node: the archive read is one call.
       // publicnode last since 2026-12-31, as on PulseChain. blastapi limits its
       // rate and then fails part of a batch: see overQuota.
-      rpcs: ['https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', 'https://ethereum-rpc.publicnode.com'],
+      // bloXroute first since 2027-01-01: CORS *, 40 of 40 25-call batches at a
+      // median 0.35 s with six in flight, and every other call the page makes.
+      // mevblocker stalled and blastapi hit its limit in the same run.
+      rpcs: ['https://eth.rpc.blxrbdn.com', 'https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', 'https://ethereum-rpc.publicnode.com'],
       archiveRpcs: ['https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', 'https://eth.drpc.org'],
       multicall3: '0xca11bde05977b3631167028862be2a173976ca11',
       explorerTx: 'https://etherscan.io/tx/',
@@ -390,8 +393,8 @@
 
   /**
    * Split a large batch into chunks, a few in flight at a time. Each chunk
-   * starts on a different RPC (rotating) so no single node takes all the load,
-   * and still fails over through the rest. A chunk that fails everywhere
+   * starts on one of the first two RPCs in turn, so no single node takes all the
+   * load, then tries the other of the two, then the rest in order. A chunk that fails everywhere
    * yields per-item errors instead of sinking the whole batch.
    */
   async function rpcBatchChunked(reqs, size = 25, parallel = 3, rpcs = CFG.rpcs) {
@@ -402,9 +405,9 @@
     async function worker() {
       while (next < chunks.length) {
         const i = next++;
-        const k = i % Math.min(2, rpcs.length); // rotate over the two fast nodes
+        const order = i % 2 && rpcs.length > 1 ? [rpcs[1], rpcs[0], ...rpcs.slice(2)] : rpcs;
         try {
-          results[i] = await rpcBatch(chunks[i], rpcs.slice(k).concat(rpcs.slice(0, k)));
+          results[i] = await rpcBatch(chunks[i], order);
         } catch (e) {
           results[i] = chunks[i].map(() => ({ error: { message: e.message || String(e) } }));
         }
