@@ -4,10 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <!-- This page signs transactions, so it loads no third-party code and talks to
-     nothing but 9mm's data API, the Switch subgraph, our LibertySwap Worker, DexScreener
+     nothing but 9mm's data API, the Switch subgraph, our LibertySwap Worker,
+     LibertySwap's public pool list, DexScreener
      prices and PulseChain/Ethereum RPCs. Scripts are same-origin
      files only: an injected <script> or inline handler will not run. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src https://data.9mm.pro https://pnj.chingching.xyz https://api.goldsky.com https://rpc.pulsechain.com https://pulsechain-rpc.publicnode.com https://rpc.pulsechainrpc.com https://rpc.libertyswap.finance https://369.rpc.thirdweb.com https://ethereum-rpc.publicnode.com https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io https://eth.drpc.org https://api.dexscreener.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src https://data.9mm.pro https://pnj.chingching.xyz https://api.goldsky.com https://rpc.pulsechain.com https://pulsechain-rpc.publicnode.com https://rpc.pulsechainrpc.com https://rpc.libertyswap.finance https://369.rpc.thirdweb.com https://ethereum-rpc.publicnode.com https://rpc.mevblocker.io https://eth-mainnet.public.blastapi.io https://eth.drpc.org https://api.dexscreener.com https://apis.libertyswap.finance; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Ching Ching - LP Yield</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
@@ -204,6 +205,47 @@
   .status.ok { color: var(--up); background: rgba(52,199,89,0.08); }
   .status.bad { color: #ff7a70; background: rgba(255,59,48,0.08); }
   .status a { color: inherit; }
+  /* What Add could put in, under each of the connected wallet's rows. */
+  .can-add { grid-column: 1 / -1; font-size: 12px; color: var(--dim); text-align: right; margin-top: -4px; }
+  .can-add b { color: var(--text); font-weight: 700; }
+  .can-add .ca-usd { color: var(--warn); }
+  .can-add .ca-src { color: #c9c1ff; }
+  .can-add.none { color: var(--dimmer); font-size: 11px; }
+
+  /* ---------- recommendations ---------- */
+  #ideas { padding-top: 12px; padding-bottom: 12px; }
+  .ideas-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 14px; }
+  .ideas-say { font-size: 13px; color: var(--dim); flex: 1 1 auto; }
+  .ideas-links { display: flex; flex-wrap: wrap; gap: 0 12px; }
+  .ideas-list { margin-top: 8px; }
+  .ideas-more { font-size: 12px; color: var(--dim); line-height: 1.6; margin-top: 8px; }
+  .ideas-more .idea { opacity: .75; }
+  .idea { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 16px; align-items: center; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,0.02); }
+  .idea + .idea { margin-top: 6px; }
+  .idea-h { font-size: 13px; font-weight: 700; line-height: 1.5; }
+  .idea-h .dim { font-weight: 500; font-size: 12px; color: var(--dim); }
+  .idea-why { font-size: 12px; color: var(--dim); line-height: 1.5; margin: 5px 0 3px; grid-column: 1 / -1; }
+  .idea-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .idea-why b { color: var(--text); }
+  .idea-why a { color: inherit; }
+  .idea-tag { font-size: 10px; font-weight: 800; border-radius: 6px; padding: 2px 7px; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
+  .idea-tag.add { color: var(--warn); background: rgba(255,176,32,0.12); }
+  .idea-tag.comp { color: #d4ccff; background: rgba(138,122,237,0.18); }
+  .idea-tag.open { color: #9fc3ff; background: rgba(127,176,255,0.14); }
+  .idea-tag.move { color: var(--up); background: rgba(52,199,89,0.12); }
+  .idea-gain { text-align: right; font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .idea-gain b { font-size: 14px; font-weight: 800; color: var(--up); }
+  .idea-act { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+  .idea-hide { font: inherit; font-size: 11px; color: var(--dim); background: none; border: 0; padding: 4px 2px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .idea-hide:hover { color: var(--text); }
+  .copy-num { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dashed currentColor; padding: 0; cursor: pointer; }
+  .copy-num.copied::after { content: ' copied'; opacity: .7; }
+  .idea .btn { text-decoration: none; color: inherit; }
+  @media (max-width: 820px) {
+    .idea { grid-template-columns: 1fr auto; }
+    .idea-h { grid-column: 1 / -1; }
+    .idea-gain { text-align: left; }
+  }
   .foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 10px 0; border-top: 1px solid var(--line); margin-top: 8px; font-size: 12px; color: var(--dim); flex-wrap: wrap; }
   .banner { padding: 10px 14px; border-radius: 12px; font-size: 13px; margin-bottom: 12px; }
   .banner.bad { background: rgba(255,59,48,0.1); border: 1px solid rgba(255,59,48,0.3); color: #ff9a92; }
@@ -211,34 +253,39 @@
 
   /* ---------- modal ---------- */
   .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 200; }
-  .modal { width: 100%; max-width: 460px; background: #15151f; border: 1px solid var(--line2); border-radius: 18px; padding: 20px; box-shadow: 0 24px 64px rgba(0,0,0,0.6); max-height: calc(100vh - 32px); overflow: auto; }
-  .modal h2 { font-size: 17px; margin-bottom: 12px; }
-  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .modal { width: 100%; max-width: 460px; background: #15151f; border: 1px solid var(--line2); border-radius: 18px; padding: 18px 20px 0; box-shadow: 0 24px 64px rgba(0,0,0,0.6); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
+  .modal h2 { font-size: 17px; margin-bottom: 10px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   .kv .k { color: var(--dim); }
   .kv .v { text-align: right; font-weight: 600; }
   .note { font-size: 12px; color: var(--dim); line-height: 1.5; margin-top: 12px; }
   .note.warn { color: var(--warn); }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  /* Always in view: a form taller than the window scrolls behind its buttons. */
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; margin: 14px -20px 0; padding: 12px 20px 14px; background: #15151f; border-top: 1px solid var(--line); }
+  .kv .sub { color: var(--dim); white-space: nowrap; }
+  details.note { margin-top: 10px; }
+  details.note summary { cursor: pointer; font-weight: 600; }
+  details.note p { margin-top: 6px; }
   .settings-grid { display: grid; gap: 12px; }
-  .topup { margin-top: 12px; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(138,122,237,0.06); }
+  .topup { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(138,122,237,0.06); }
   .topup-h { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; }
   .topup-h #mPct { color: #c9c1ff; }
-  .topup input[type=range] { width: 100%; margin: 10px 0 2px; accent-color: var(--accent); }
+  .topup input[type=range] { width: 100%; margin: 6px 0 0; accent-color: var(--accent); }
   .topup-ends { display: flex; justify-content: space-between; font-size: 10px; color: var(--dimmer); }
   .topup .kv { border-bottom: none; padding-bottom: 0; }
   /* What goes into the position: big, and amber whenever the wallet pays part of it. */
-  .dep { padding: 14px; border: 1px solid var(--line2); border-radius: 14px; background: rgba(255,209,102,0.05); }
+  .dep { padding: 12px 14px; border: 1px solid var(--line2); border-radius: 14px; background: rgba(255,209,102,0.05); }
   .dep-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
   .dep-badge { padding: 3px 8px; border-radius: 999px; background: var(--warn); color: #1a1205; font-size: 11px; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; }
-  .dep-total { font-size: 34px; font-weight: 800; color: var(--gold); letter-spacing: -0.5px; margin-top: 4px; line-height: 1.1; }
+  .dep-total { font-size: 30px; font-weight: 800; color: var(--gold); letter-spacing: -0.5px; margin-top: 4px; line-height: 1.1; }
   .dep-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
   .dep-sub b { color: var(--text); }
-  .dep-tok { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 0 0; }
+  .dep-tok { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0 0; }
   .dep-amt { font-size: 20px; font-weight: 800; }
   .dep-amt .sym { font-size: 14px; color: var(--dim); font-weight: 700; margin-left: 4px; }
   .dep-from { font-size: 11px; color: var(--dim); text-align: right; line-height: 1.4; }
   .dep-from .w { color: var(--warn); font-weight: 700; }
-  .dep-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255,255,255,0.06); margin-top: 12px; }
+  .dep-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255,255,255,0.06); margin-top: 10px; }
   .dep-bar .f { background: var(--gold); }
   .dep-bar .w { background: var(--warn); background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.25) 0 4px, transparent 4px 8px); }
   .dep-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-top: 4px; }
@@ -278,6 +325,7 @@
     .td.wide { grid-column: 1 / -1; }
     .td.span2 { grid-column: span 2; }
     .td.end { justify-self: end; text-align: right; }
+    .can-add { text-align: left; margin-top: 0; }
     .actions { justify-content: flex-start; flex-wrap: wrap; }
     .pos .actions { max-width: none; margin-left: 0; }
     .net-cell { align-items: flex-start; text-align: left; }
@@ -336,11 +384,14 @@
     </div>
     <div class="chips" id="chips"></div>
     <p class="privacy">
-      <b>Your addresses stay in this browser.</b> They are saved in this browser's local storage only, never in the page link, and this page has no server, cookies or analytics.
+      <b>Your addresses stay in this browser.</b> They are saved in this browser's local storage only, never in the page link, and this page has no server, cookies or analytics. Recommendations you hide are remembered the same way.
       To read balances your browser asks 9mm's public data API, the public Switch subgraph, PulseChain and Ethereum RPC nodes (Watergun and Uniswap positions are read straight from Ethereum) and DexScreener (Ethereum prices) directly, so those services see the addresses or tokens being looked up, as they would for any wallet app.
+      Recommendations read pool fees and token balances from the same RPC nodes, and the lists of existing pools from 9mm, Switch and LibertySwap without sending your address.
       LibertySwap's data needs a private key, so those lookups go through a Ching Ching relay on Cloudflare. It saves nothing, but Cloudflare's request logs for it show the address for a limited time.
     </p>
   </section>
+
+  <section class="panel" id="ideas" hidden></section>
 
   <section class="panel">
     <div class="controls" id="controls">
@@ -384,10 +435,11 @@
 </div>
 
 <div id="modalRoot"></div>
-<!-- Bump ?v= on both scripts with every deploy: Pages caches for 10 minutes and
+<!-- Bump ?v= on all three scripts with every deploy: Pages caches for 10 minutes and
      a stale core under a new app.js (or the reverse) breaks the page. -->
 
-<script src="yield-core.js?v=43"></script>
-<script src="app.js?v=41"></script>
+<script src="yield-core.js?v=44"></script>
+<script src="yield-ideas.js?v=47"></script>
+<script src="app.js?v=49"></script>
 </body>
 </html>

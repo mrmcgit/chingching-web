@@ -1,15 +1,16 @@
 /* LP Yield page: tracked wallets, claimable V3 fees on 9mm, LibertySwap and
- * Switch, compounding, adding the wallet's own tokens to a position, and
- * sending a position to another address.
- * Maths, ABI and chain reads live in yield-core.js.
+ * Switch, compounding, adding the wallet's own tokens to a position,
+ * sending a position to another address, and recommendations.
+ * Maths, ABI and chain reads live in yield-core.js; the pool comparison behind
+ * the recommendations in yield-ideas.js.
  */
 (function () {
   'use strict';
-  const Y = window.YieldCore;
+  const Y = window.YieldCore, I = window.YieldIdeas;
   const $ = (id) => document.getElementById(id);
 
   // ---------- storage (this browser only) ----------
-  const K = { wallets: 'ccYield.wallets', prefs: 'ccYield.prefs', rdns: 'ccYield.walletRdns' };
+  const K = { wallets: 'ccYield.wallets', prefs: 'ccYield.prefs', rdns: 'ccYield.walletRdns', hidden: 'ccYield.hiddenIdeas' };
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* private mode */ } },
@@ -30,7 +31,19 @@
     status: {}, // group key -> { text, kind }
     running: false,
     funds: null, // connected wallet's balances of its pairs' tokens, for Add (loadFunds)
+    book: null, bookError: null, bookLoading: false, // pools of the positions' pairs (loadBook)
+    newPools: null, // pools the wallet could join (loadNewPools)
+    ideasOpen: {}, // what's open in the recommendations panel: 'all', 'row|<idea>', and more: 'notes' | 'hidden' | 'how'
+    hiddenIdeas: store.get(K.hidden, null) || {}, // idea key -> { gain } when it was hidden
   };
+  const isHidden = (key, gain) => I.stillHidden(state.hiddenIdeas[key], gain);
+  /** Hide an idea (gain: dollars a year, null for a note) or, with undefined, bring it back. */
+  function setHidden(key, gain) {
+    const all = store.get(K.hidden, null) || state.hiddenIdeas; // another tab may have added some
+    if (gain === undefined) delete all[key]; else all[key] = { gain };
+    state.hiddenIdeas = all;
+    store.set(K.hidden, all);
+  }
   const savePrefs = () => store.set(K.prefs, state.prefs);
   const saveWallets = () => store.set(K.wallets, state.wallets);
 
@@ -41,6 +54,13 @@
     if (!Number.isFinite(v) || v === 0) return '$0.00';
     if (Math.abs(v) < 0.01) return '<$0.01';
     return usdFmt.format(v);
+  }
+  /** Dollars for a button: $84, $1.2K, $3.4M. */
+  function fmtUsdShort(v) {
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
+    if (v >= 1e4) return '$' + Math.round(v / 1e3) + 'K';
+    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
+    return v >= 10 ? '$' + Math.round(v) : fmtUsd(v);
   }
   function fmtAmt(x) {
     if (!Number.isFinite(x) || x === 0) return '0';
@@ -113,7 +133,7 @@
     } finally {
       if (seq === state.seq) { state.loading = false; render(); }
     }
-    if (seq === state.seq) loadFunds();
+    if (seq === state.seq) { loadFunds(); loadBook(); }
   }
 
   /**
@@ -131,6 +151,7 @@
       if (p.owner !== acct) continue;
       const c = byChain[p.chain] || (byChain[p.chain] = new Set());
       c.add(p.token0.address); c.add(p.token1.address);
+      for (const w of Y.chainOf(p.chain).wrappers) c.add(w.address); // 1:1 with native, so they can stand in for it
     }
     const out = { account: acct, byChain: {}, failed: {} };
     await Promise.all(Object.entries(byChain).map(async ([key, set]) => {
@@ -150,6 +171,96 @@
     if (seq !== state.fundsSeq || state.account !== acct) return;
     state.funds = out;
     renderList();
+    renderIdeas();
+    loadNewPools();
+  }
+
+  // ---------- pools behind the recommendations ----------
+  /** One price and decimals table for every pool, so two DEXes are compared at the same prices. */
+  function tokenTable() {
+    const out = {};
+    for (const p of state.positions) {
+      for (const t of [p.token0, p.token1]) {
+        const k = p.chain + '|' + t.address;
+        if (!out[k] || !(out[k].usd > 0)) out[k] = { address: t.address, symbol: t.symbol, decimals: t.decimals, usd: t.usd };
+      }
+    }
+    for (const [key, chain] of Object.entries(Y.CHAINS)) {
+      for (const w of chain.wrappers) out[key + '|' + w.address] = { address: w.address, symbol: w.name, decimals: 18, usd: state.nativeUsd[key] || 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Every pool of the shown positions' pairs, on every DEX of their chain, with
+   * a week of what each paid. Public RPC nodes only: two or three Multicall3
+   * reads now and two in the past per chain, once per refresh.
+   */
+  async function loadBook() {
+    const seq = (state.bookSeq = (state.bookSeq || 0) + 1);
+    if (!state.positions.length) { state.book = null; state.bookError = null; renderIdeas(); return; }
+    state.bookLoading = true; state.bookError = null; renderIdeas();
+    const positions = state.positions, chains = [...new Set(positions.map((p) => p.chain))];
+    const book = { pools: {}, depth: {}, gasPrice: {}, tokens: tokenTable() }, failed = [];
+    await Promise.all(chains.map(async (key) => {
+      const own = positions.filter((p) => p.chain === key), pairs = own.map((p) => [p.token0.address, p.token1.address]);
+      try {
+        const [found, depth, price] = await Promise.all([
+          I.findPools(key, pairs),
+          I.readSwapDepth(key, own.filter((p) => !p.inRange).map((p) => [p.token0.address, p.token1.address])).catch(() => ({})),
+          Y.rpcCall('eth_gasPrice', [], Y.chainOf(key).rpcs),
+        ]);
+        const all = found.concat(own.map((p) => ({ id: p.poolId.toLowerCase(), dex: p.dex, chain: key, fee: p.feeTier })));
+        Object.assign(book.pools, await I.readPools(key, all));
+        book.depth[key] = depth; book.gasPrice[key] = BigInt(price);
+      } catch (e) { failed.push(`${Y.chainOf(key).name} (${e.message || e})`); }
+    }));
+    if (seq !== state.bookSeq) return;
+    state.bookLoading = false;
+    state.bookError = failed.length ? failed.join(', ') : null;
+    if (failed.length < chains.length) state.book = book;
+    renderIdeas();
+  }
+
+  /**
+   * PulseChain pools whose two tokens the connected wallet already holds. The
+   * DEXes' public lists say which pools exist (kept for 10 minutes); balances
+   * and what the pools paid are read from RPC nodes.
+   */
+  async function loadNewPools() {
+    const acct = state.account, seq = (state.newSeq = (state.newSeq || 0) + 1), key = 'pulsechain', chain = Y.chainOf(key);
+    state.newPools = null;
+    if (!acct) return;
+    try {
+      if (!state.poolList || Date.now() - state.poolList.at > 600000) state.poolList = { at: Date.now(), pools: await I.topPools() };
+      const list = state.poolList.pools, tokens = tokenTable();
+      for (const t of list.flatMap((p) => p.tokens)) {
+        const k = key + '|' + t.address;
+        if (!tokens[k] || !(tokens[k].usd > 0)) tokens[k] = { ...t };
+      }
+      const addrs = [...new Set(list.flatMap((p) => p.tokens.map((t) => t.address)))];
+      const reads = [];
+      for (let i = 0; i < addrs.length; i += 100) {
+        reads.push(Y.multiRead(addrs.slice(i, i + 100).map((a) => [a, Y.SEL.balanceOf + Y.addrWord(acct)]), chain, 'latest', chain.rpcs));
+      }
+      const [bals, nativeHex, priceHex] = await Promise.all([
+        Promise.all(reads).then((r) => r.flat()),
+        Y.rpcCall('eth_getBalance', [acct, 'latest'], chain.rpcs), Y.rpcCall('eth_gasPrice', [], chain.rpcs),
+      ]);
+      const have = {};
+      addrs.forEach((a, i) => { const v = bals[i] ? Y.wordsOf(bals[i])[0] : 0n; if (v > 0n) have[a] = v; });
+      const holds = (a) => (Y.wrapperOf(key, a) ? true : have[a] > 0n);
+      const hit = list.filter((p) => p.tokens.every((t) => holds(t.address)));
+      const unpriced = [...new Set(hit.flatMap((p) => p.tokens.map((t) => t.address)))].filter((a) => !(tokens[key + '|' + a].usd > 0));
+      if (unpriced.length) {
+        const px = await Y.dexScreenerPrices(unpriced, chain.dexscreenerSlug).catch(() => ({}));
+        for (const [a, usd] of Object.entries(px)) tokens[key + '|' + a].usd = usd;
+      }
+      const pools = await I.readPools(key, hit);
+      if (seq !== state.newSeq || state.account !== acct) return;
+      state.newPools = { account: acct, pools, tokens, bal: { tokens: have, native: BigInt(nativeHex), price: BigInt(priceHex) } };
+      renderIdeas();
+    } catch (_) { /* these are extras: the rest of the panel stands without them */ }
   }
 
   // ---------- filtering & sorting ----------
@@ -200,6 +311,7 @@
     renderSummary();
     renderChips();
     renderControls();
+    renderIdeas();
     renderList();
     renderBanner();
   }
@@ -452,9 +564,10 @@
         <div class="td wide"><div class="actions">
           <button class="btn small primary" type="button" data-act="compound" data-uid="${esc(p.uid)}" ${chk.ok && !busy ? '' : 'disabled'} title="${esc(compoundTip)}">Compound${state.prefs.byPair && others > 0 ? ` <span class="grp-n">×${others + 1}</span>` : ''}</button>
           <button class="btn small" type="button" data-act="collect" data-uid="${esc(p.uid)}" ${col.canCollect && !busy ? '' : 'disabled'} title="${esc(col.canCollect ? "Collect this position's fees to your wallet" : col.why)}">Collect</button>
-          <button class="btn small add" type="button" data-act="add" data-uid="${esc(p.uid)}" ${add.ok && !busy ? '' : 'disabled'} title="${esc(add.ok ? addTip(add) : add.why)}">Add</button>
+          <button class="btn small add" type="button" data-act="add" data-uid="${esc(p.uid)}" ${add.ok && !busy ? '' : 'disabled'} title="${esc(add.ok ? addTip(add) : add.why)}">Add${add.ok && add.usd != null ? ' ' + fmtUsdShort(add.usd) : ''}</button>
           <button class="btn small" type="button" data-act="send" data-uid="${esc(p.uid)}" ${isMine(p.owner) && !busy ? '' : 'disabled'} title="${isMine(p.owner) ? 'Send this position (its NFT) to another address' : 'Connect this wallet to send its positions'}">Send</button>
         </div></div>
+        ${isMine(p.owner) ? canAddLine(add) : ''}
         ${st ? `<div class="status ${st.kind || ''}">${st.html}</div>` : ''}
       </div>`;
       }).join('') || '<div class="empty">Nothing matches these filters.</div>'}</div>
@@ -530,27 +643,22 @@
    * too (one token only). No swaps. Returns { ok: true, ... } with the most
    * that fits, or { ok: false, why }.
    */
-  function addOffer(p) {
-    const acct = state.account, f = state.funds, s0 = p.token0.symbol, s1 = p.token1.symbol;
+  function addOffer(p, { direct = false } = {}) {
+    const acct = state.account, f = state.funds, [s0, s1] = sideNames(p);
     if (!acct || p.owner !== acct) return { ok: false, why: 'Connect this wallet to add to its positions' };
-    const target = state.prefs.byPair ? actionGroup(p, 'compound').target : p;
-    if (!target) return { ok: false, why: `No in-range ${s0}/${s1} position to add to; turn off Compound by pair to add to this one` };
-    if (target.uid !== p.uid) return { ok: false, why: `With Compound by pair on, adding to ${s0}/${s1} goes to #${target.id} (highest est. APR); turn it off to add to this one` };
+    const target = state.prefs.byPair && !direct ? actionGroup(p, 'compound').target : p;
+    if (!target) return { ok: false, short: `Compound by pair is on and no ${s0}/${s1} position is in range`, why: `No in-range ${s0}/${s1} position to add to; turn off Compound by pair to add to this one` };
+    if (target.uid !== p.uid) return { ok: false, short: `Compound by pair is on, so adds go to #${target.id}`, why: `With Compound by pair on, adding to ${s0}/${s1} goes to #${target.id} (highest est. APR); turn it off to add to this one` };
     if (!f || f.account !== acct) return { ok: false, why: "Reading your wallet's balances…" };
     const c = f.byChain[p.chain];
     if (!c) return { ok: false, why: `Couldn't read your wallet's balances${f.failed[p.chain] ? ` (${f.failed[p.chain]})` : ''}; try Refresh` };
-    const chain = Y.chainOf(p.chain);
-    const wrappedIndex = p.token0.address === chain.wrapped ? 0 : p.token1.address === chain.wrapped ? 1 : -1;
-    const plan = Y.topUpPlan({ sqrtPriceX96: p.sqrtPrice, tick: p.tick, tickLower: p.tickLower, tickUpper: p.tickUpper,
-      fee0: 0n, fee1: 0n, wallet0: c.tokens[p.token0.address] || 0n, wallet1: c.tokens[p.token1.address] || 0n,
-      native: wrappedIndex < 0 ? 0n : nativeSpare(c.native, c.price, COMPOUND_GAS, WRAP_GAS), wrappedIndex });
-    const x = Y.topUpAt(plan, 1);
+    const chain = Y.chainOf(p.chain), plan = walletPlan(p, c), x = Y.topUpAt(plan, 1);
+    if (plan.gasShort > 0n) {
+      return { ok: false, why: `Your wallet is ${fmtAmt(Number(plan.gasShort) / 1e18)} ${chain.native} short of what an add needs for gas and the reserve, counting ${wrapperNames(p.chain)} that could be unwrapped` };
+    }
     if (x.n0 === 0n && x.n1 === 0n) {
-      // Which side is missing. A WPLS/WETH side counts native above the reserve.
-      const lacks = (i) => {
-        const sym = i === 0 ? s0 : s1;
-        return wrappedIndex === i ? `${sym} (or ${chain.native} above the ${chain.native} kept for gas)` : sym;
-      };
+      // Which side is missing. A wrapped side counts native above the reserve and the other wrappers.
+      const lacks = (i) => (plan.wraps[i] ? `${nativeForms(p.chain)} above the ${chain.native} kept for gas` : i === 0 ? s0 : s1);
       if (!p.inRange) {
         const i = p.tick < p.tickLower ? 0 : 1;
         return { ok: false, why: `Out of range, so this position takes only ${i === 0 ? s0 : s1}, and your wallet has no ${lacks(i)}` };
@@ -563,16 +671,317 @@
     const priced = p.token0.usd > 0 && p.token1.usd > 0;
     const usd = a0 * p.token0.usd + a1 * p.token1.usd;
     if (priced && usd < MIN_ADD_USD) {
-      return { ok: false, why: `The most your wallet's ${s0} and ${s1} could add here is ${fmtUsd(usd)}, under the $${MIN_ADD_USD} minimum` };
+      const lim = plan.limit == null ? '' : `, limited by the ${plan.limit === 0 ? s0 : s1} you hold`;
+      return { ok: false, why: `The most your wallet's ${s0} and ${s1} could add here is ${fmtUsd(usd)}${lim}, under the $${MIN_ADD_USD} minimum` };
     }
-    return { ok: true, target, a0, a1, usd: priced ? usd : null, wraps: x.wrap > 0n };
+    return { ok: true, target, a0, a1, usd: priced ? usd : null, plan, x, limit: plan.limit == null ? null : plan.limit === 0 ? s0 : s1 };
+  }
+
+  /** The two symbols, with a short address where they are the same: HEX/HEX is a PulseChain and a bridged HEX. */
+  function sideNames(p) {
+    const same = p.token0.symbol === p.token1.symbol;
+    return [p.token0, p.token1].map((t) => (same ? `${t.symbol} (${shortAddr(t.address)})` : t.symbol));
+  }
+
+  /** "PLS, WPLS or native WETH": everything that can become the native coin 1:1. */
+  const nativeForms = (key) => { const c = Y.chainOf(key), l = [c.native, ...c.wrappers.map((w) => w.name)]; return l.slice(0, -1).join(', ') + ' or ' + l[l.length - 1]; };
+  const wrapperNames = (key) => Y.chainOf(key).wrappers.map((w) => w.name).join(' and ');
+
+  /**
+   * A position's top-up plan from wallet balances { tokens, native, price }: the
+   * pair's own tokens, plus, for a WPLS/WETH/native WETH side, spare native and
+   * the chain's other wrappers, which convert 1:1 through their own contracts.
+   */
+  function walletPlan(p, bal, { fee0 = 0n, fee1 = 0n, compoundGas = COMPOUND_GAS, wrapGas = WRAP_GAS } = {}) {
+    const addrs = [p.token0.address, p.token1.address], ws = addrs.map((a) => Y.wrapperOf(p.chain, a));
+    const others = Y.chainOf(p.chain).wrappers.filter((w) => !addrs.includes(w.address) && bal.tokens[w.address] > 0n)
+      .map((w) => ({ address: w.address, name: w.name, amount: bal.tokens[w.address] }));
+    const wraps = ws.map(Boolean);
+    const steps = others.length + (wraps[0] || wraps[1] ? 1 : 0) + (wraps[0] && wraps[1] ? 1 : 0);
+    return Y.topUpPlan({ sqrtPriceX96: p.sqrtPrice, tick: p.tick, tickLower: p.tickLower, tickUpper: p.tickUpper, fee0, fee1,
+      wallet0: bal.tokens[addrs[0]] || 0n, wallet1: bal.tokens[addrs[1]] || 0n,
+      native: nativeRoom(bal.native, bal.price, compoundGas, wrapGas, steps), wraps, others, addrs, names: ws.map((w) => (w ? w.name : '')) });
+  }
+
+  /** The conversions an add needs first, in words: ["wraps 1,200 PLS to WPLS", ...]. Plain text. */
+  function conversionWords(chainKey, x) {
+    const nat = Y.chainOf(chainKey).native, u = (raw) => fmtAmt(Number(raw) / 1e18);
+    return x.unwraps.map((c) => `unwraps ${u(c.amount)} ${c.name} to ${nat}`)
+      .concat(x.deposits.map((c) => `wraps ${u(c.amount)} ${nat} to ${c.name}`));
+  }
+
+  /** Where a wrapped side's amount comes from beyond that token itself: "5,000 of it from PLS". */
+  function sourceWords(p, x) {
+    const nat = Y.chainOf(p.chain).native, out = [];
+    [x.s0, x.s1].forEach((s) => { if (s.fromNative > 0n) out.push(`${fmtAmt(Number(s.fromNative) / 1e18)} from ${nat}`); });
+    if (x.s0.fromOther + x.s1.fromOther > 0n) {
+      const names = x.unwraps.map((c) => c.name).join(' and ');
+      out.push(`${fmtAmt(Number(x.s0.fromOther + x.s1.fromOther) / 1e18)} from ${names}`);
+    }
+    return out;
   }
 
   function addTip(a) {
-    const p = a.target, nat = Y.chainOf(p.chain).native;
+    const p = a.target, conv = conversionWords(p.chain, a.x);
     return `Add up to ${fmtAmt(a.a0)} ${p.token0.symbol} + ${fmtAmt(a.a1)} ${p.token1.symbol}`
       + `${a.usd == null ? '' : ` (${fmtUsd(a.usd)})`} from your wallet to #${p.id}`
-      + `${a.wraps ? `, wrapping some ${nat} for the W${nat} side` : ''}. You choose how much on the next screen; nothing is swapped.`;
+      + `${conv.length ? `. First it ${conv.join(', then ')}` : ''}. You choose how much on the next screen; nothing is swapped.`;
+  }
+
+  /** Under each of the connected wallet's rows: what Add could put in, or why not. */
+  function canAddLine(a) {
+    if (!a.ok) return `<div class="can-add none">Add: ${esc(a.short || a.why)}</div>`;
+    const p = a.target, from = sourceWords(p, a.x);
+    const part = (v, t) => (v > 0 ? `<b>${fmtAmt(v)}</b> ${esc(t.symbol)}` : '');
+    return `<div class="can-add"><span class="ca-k">Your wallet can add</span> ${a.usd == null ? '' : `<b class="ca-usd">${fmtUsd(a.usd)}</b>: `}`
+      + `${[part(a.a0, p.token0), part(a.a1, p.token1)].filter(Boolean).join(' + ')}`
+      + `${from.length ? ` <span class="ca-src">(${esc(from.join(', '))})</span>` : ''}`
+      + `${a.limit ? ` <span class="ca-lim">· ${esc(a.limit)} runs out first</span>` : ''}</div>`;
+  }
+
+  // ---------- recommendations ----------
+  // Where to go to move or open a position: this page can't do either.
+  const DEX_APP = { '9mm': 'https://app.9mm.pro', lbs: 'https://pool.libertyswap.finance', switch: 'https://switch.win',
+    univ3: 'https://app.uniswap.org', watergun: 'https://watergun.pro' };
+  // 9mm's add page takes a pool (both tokens and the tier filled in) or a
+  // position (its range too), but no range of its own: read from its code,
+  // 2026-12-28. The others have no such link we know of.
+  const addUrl = (dex, poolId, intoId) => (dex !== '9mm' ? DEX_APP[dex] : intoId ? `${DEX_APP[dex]}/positions/${intoId}/add` : `${DEX_APP[dex]}/pools/${poolId}/add`);
+  const listUrl = (dex) => (dex === '9mm' ? DEX_APP[dex] + '/positions' : DEX_APP[dex]);
+  const pairText = (p) => `${p.token0.symbol}/${p.token1.symbol}`;
+  const tokenUsd = (p, raw0, raw1) => Y.toUnits(raw0, p.token0.decimals) * p.token0.usd + Y.toUnits(raw1, p.token1.decimals) * p.token1.usd;
+
+  /** What `usd` more in position p would earn, from its pool's last 7 days. Null when unknown or implausible. */
+  function earnMore(p, usd) {
+    const pool = state.book && state.book.pools[p.poolId.toLowerCase()], px = pool && I.pricing(pool, state.book.tokens);
+    const own = pool ? I.liquidityOf(I.ownActive(pool, state.positions, p.owner)) : 0;
+    const e = px && usd > 0 ? I.earning(pool, px, p.tickLower, p.tickUpper, usd, own) : null;
+    if (!e) return null;
+    const apr = (e.d7 * 365 / usd) * 100;
+    return apr > I.RULES.maxApr ? null : { year: e.d7 * 365, apr };
+  }
+
+  /**
+   * What the connected wallet could put to work, best first. Each is worked out
+   * as if it were the only one done:
+   *  - topup: a pair whose fees are lopsided for its range, where the wallet
+   *    holds the missing side, so the leftover fees go in too;
+   *  - collect: fees stuck on a pair with no position in range, which fit
+   *    another of the wallet's positions;
+   *  - add: the wallet's own tokens into whichever position of a pair pays most,
+   *    counting PLS, WPLS and native WETH as one;
+   *  - open: a pool of two tokens it holds but has no position in.
+   */
+  function walletIdeas() {
+    const acct = state.account, f = state.funds;
+    if (!acct || !state.book || !f || f.account !== acct) return [];
+    const mine = state.positions.filter((p) => p.owner === acct), out = [];
+    const live = mine.filter((p) => p.inRange && f.byChain[p.chain]);
+    const min = I.RULES.minIdeaUsd, worth = (e) => e && e.year >= I.RULES.minGainYear;
+    const fits = (p, bal, fees) => { const plan = walletPlan(p, bal, fees), x = Y.topUpAt(plan, 1); return { plan, x, usd: tokenUsd(p, x.n0, x.n1) }; };
+
+    const topped = new Set();
+    for (const g of state.groups) {
+      if (g.owner !== acct || g.hasFeeError || !g.target || g.claimUsd < min || !f.byChain[g.chain]) continue;
+      const sum = (k) => g.positions.reduce((s, p) => s + p[k], 0n), fees = { fee0: sum('fee0Raw'), fee1: sum('fee1Raw') };
+      const t = g.target, a = fits(t, f.byChain[g.chain], fees), base = Y.topUpAt(a.plan, 0);
+      const inBase = tokenUsd(t, base.n0, base.n1), inMax = tokenUsd(t, a.x.s0.fromFees, a.x.s1.fromFees);
+      const saved = inMax - inBase, e = earnMore(t, a.usd);
+      if (saved < Math.max(min, g.claimUsd * 0.2) || !worth(e)) continue;
+      topped.add(I.pairKeyOf(t));
+      out.push({ kind: 'topup', key: 'topup|' + g.key, p: t, usd: a.usd, x: a.x, claim: g.claimUsd, alone: inBase, fromWallet: a.usd - inMax, count: g.positions.length, ...e });
+    }
+
+    for (const g of state.groups) {
+      if (g.owner !== acct || g.hasFeeError || g.target || g.claimUsd < min || !f.byChain[g.chain]) continue;
+      const c = f.byChain[g.chain], tokens = { ...c.tokens };
+      for (const p of g.positions) {
+        tokens[p.token0.address] = (tokens[p.token0.address] || 0n) + p.fee0Raw;
+        tokens[p.token1.address] = (tokens[p.token1.address] || 0n) + p.fee1Raw;
+      }
+      let best = null;
+      for (const p of live) {
+        if (p.chain !== g.chain) continue;
+        const extra = fits(p, { ...c, tokens }).usd - fits(p, c).usd, e = extra >= min ? earnMore(p, extra) : null;
+        if (worth(e) && (!best || e.year > best.year)) best = { p, usd: extra, ...e };
+      }
+      if (best) out.push({ kind: 'collect', key: 'collect|' + g.key, g, claim: g.claimUsd, ...best });
+    }
+
+    const adds = {};
+    for (const p of live) {
+      const a = fits(p, f.byChain[p.chain]), e = a.usd >= min ? earnMore(p, a.usd) : null, key = I.pairKeyOf(p);
+      if (!worth(e) || topped.has(key)) continue;
+      if (!adds[key] || e.year > adds[key].year) adds[key] = { kind: 'add', key: 'add|' + p.uid, p, usd: a.usd, x: a.x, plan: a.plan, ...e };
+    }
+    for (const a of Object.values(adds)) {
+      // The wallet's other in-range positions of the pair, for "pays more than".
+      a.others = live.filter((q) => q.uid !== a.p.uid && I.pairKeyOf(q) === I.pairKeyOf(a.p)).map((q) => ({ q, e: earnMore(q, a.usd) })).filter((o) => o.e);
+      out.push(a);
+    }
+
+    const np = state.newPools;
+    if (np && np.account === acct) {
+      const native = nativeRoom(np.bal.native, np.bal.price, COMPOUND_GAS, WRAP_GAS, 2);
+      const held = (key, addr) => {
+        const t = np.tokens[key + '|' + addr];
+        const raw = !Y.wrapperOf(key, addr) ? np.bal.tokens[addr] || 0n
+          : Y.chainOf(key).wrappers.reduce((s, w) => s + (np.bal.tokens[w.address] || 0n), native);
+        return t && raw > 0n ? Y.toUnits(raw, t.decimals) * t.usd : 0;
+      };
+      const ideas = I.newPoolIdeas({ pools: np.pools, tokens: np.tokens, held, have: new Set(mine.map(I.pairKeyOf)) });
+      let shown = 0;
+      for (const x of ideas) {
+        const key = 'open|' + x.pool.id;
+        if (isHidden(key, x.gainYear) || ++shown <= 3) out.push({ kind: 'open', key, year: x.gainYear, ...x });
+      }
+    }
+    return out.sort((a, b) => b.year - a.year);
+  }
+
+  const badge = (cls, text) => `<span class="idea-tag ${cls}">${text}</span>`;
+  const poolName = (dex, fee) => `${esc(Y.DEXES[dex].label)} ${feePct(fee)}`;
+  const outLink = (url, text) => `<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text} ↗</a>`;
+  const poolLink = (pool) => `<a href="${esc(Y.chainOf(pool.chain).explorerTx.replace(/tx\/$/, 'address/') + pool.id)}" target="_blank" rel="noopener noreferrer" class="mono">${esc(shortAddr(pool.id))}</a>`;
+  const hideBtn = (key, gain) => (isHidden(key, gain)
+    ? `<button class="idea-hide" type="button" data-act="ideaUnhide" data-key="${esc(key)}">Unhide</button>`
+    : `<button class="idea-hide" type="button" data-act="ideaHide" data-key="${esc(key)}" data-gain="${gain == null ? '' : gain}" title="${gain == null ? 'Hide this' : 'Hide this. It comes back if it becomes worth twice as much.'}">Hide</button>`);
+  /**
+   * One line per idea, opened for the reasoning. `act` is the button; with
+   * `late` it needs the reasoning first (a range to copy, a pool to look at),
+   * so it shows only once opened.
+   */
+  function ideaRow({ tag, title, why, gain, sub, act, key, id, late }) {
+    const st = key && state.status[key], open = !!state.ideasOpen['row|' + id];
+    const toggle = `<button class="${late ? 'btn small' : 'idea-hide'}" type="button" data-act="ideasOpen" data-sec="${esc('row|' + id)}" aria-expanded="${open}">${open ? 'Close' : 'Details'}</button>`;
+    return `<div class="idea"><div class="idea-h">${tag} ${title}</div>
+      <div class="idea-gain"><b>+${fmtUsd(gain)}</b> a year</div>
+      <div class="idea-act">${late ? '' : act}${toggle}${hideBtn(id, gain)}</div>
+      ${open ? `<div class="idea-why">${sub}. ${why}${late ? `<div class="idea-links">${act}</div>` : ''}</div>` : ''}${st && state.running ? `<div class="status ${st.kind || ''}">${st.html}</div>` : ''}</div>`;
+  }
+
+  function walletIdeaRow(i) {
+    const busy = state.running ? 'disabled' : '';
+    const btn = (act, text) => `<button class="btn small primary" type="button" data-act="${act}" data-idea="${esc(i.key)}" ${busy}>${text}</button>`;
+    if (i.kind === 'open') {
+      const [a, b] = [i.pool.token0, i.pool.token1].map((x) => { const k = I.known(i.pool.chain, x); return esc(k.symbol) + (k.bridged ? ' <span class="dim">(from Ethereum)</span>' : ''); });
+      return ideaRow({ id: i.key, late: true, tag: badge('open', 'New pool'), title: `${a}/${b} on ${poolName(i.pool.dex, i.pool.fee)}`, gain: i.year, sub: `${fmtPct(i.apr)} pool average`,
+        why: `You hold both tokens, enough for about <b>${fmtUsd(i.usd)}</b> split evenly, and have no position in this pair. The pool holds ${fmtUsd(i.tvl)} (${poolLink(i.pool)}). What you'd earn depends on the range you pick.`,
+        act: outLink(addUrl(i.pool.dex, i.pool.id), 'Open on ' + esc(Y.DEXES[i.pool.dex].label)) });
+    }
+    const p = i.p, where = `${esc(pairText(p))} <span class="dim">#${esc(p.id)} · ${poolName(p.dex, p.feeTier)}</span>`;
+    const sub = `${fmtPct(i.apr)} APR`, conv = i.x ? sourceWords(p, i.x) : [];
+    const convNote = conv.length ? ` Counts ${esc(conv.join(', '))}, converted 1:1.` : '';
+    if (i.kind === 'topup') {
+      return ideaRow({ id: i.key, tag: badge('comp', 'Compound'), title: `and top up ${where}`, gain: i.year, sub, key: p.uid,
+        why: `On their own only <b>${fmtUsd(i.alone)}</b> of the <b>${fmtUsd(i.claim)}</b> in fees fits the range. With <b>${fmtUsd(i.fromWallet)}</b> of your own tokens beside them, <b>${fmtUsd(i.usd)}</b> goes in.${convNote}`,
+        act: btn('ideaTopup', 'Compound…') });
+    }
+    if (i.kind === 'collect') {
+      const g = i.g, n = g.positions.length;
+      return ideaRow({ id: i.key, tag: badge('comp', 'Collect, then add'), title: `${esc(pairText(g))} fees into ${where}`, gain: i.year, sub, key: g.positions[0].uid,
+        why: `<b>${fmtUsd(i.claim)}</b> is waiting on ${n === 1 ? `#${esc(g.positions[0].id)}, which is` : `${n} ${esc(pairText(g))} positions, all`} out of range, so it can't be compounded there. Collected, it lets <b>${fmtUsd(i.usd)}</b> more go into #${esc(p.id)}.`,
+        act: btn('ideaCollect', 'Collect') });
+    }
+    const other = i.others.sort((a, b) => b.e.apr - a.e.apr)[0];
+    const lim = i.plan.limit == null ? '' : ` ${esc(sideNames(p)[i.plan.limit])} runs out first.`;
+    return ideaRow({ id: i.key, tag: badge('add', 'Add'), title: `to ${where}`, gain: i.year, sub, key: p.uid,
+      why: `<b>${fmtUsd(i.usd)}</b> sitting in your wallet fits this range: ${fmtAmt(Y.toUnits(i.x.n0, p.token0.decimals))} ${esc(p.token0.symbol)} + ${fmtAmt(Y.toUnits(i.x.n1, p.token1.decimals))} ${esc(p.token1.symbol)}.${convNote}`
+        + `${lim}${other ? ` It would earn ${fmtPct(i.apr)} here against ${fmtPct(other.e.apr)} in your #${esc(other.q.id)} (${esc(other.q.dexLabel)}).` : ''}`,
+      act: btn('ideaAdd', 'Add…') });
+  }
+
+  /**
+   * A pool range as prices, each a button that copies it, since no DEX link can
+   * carry one. In token1 per token0, or the other way up for 9mm, whose add page
+   * opens like that.
+   */
+  function rangeText(m) {
+    const t = state.book.tokens, a = t[m.pool.chain + '|' + m.pool.token0], b = t[m.pool.chain + '|' + m.pool.token1];
+    const price = (tick) => Math.pow(1.0001, tick) * 10 ** (a.decimals - b.decimals);
+    if (m.hi - m.lo > 1000000) return 'full range';
+    const flip = m.pool.dex === '9mm', ends = flip ? [1 / price(m.hi), 1 / price(m.lo)] : [price(m.lo), price(m.hi)];
+    const [from, to] = ends.map((v) => {
+      const n = v.toLocaleString('en-US', { maximumSignificantDigits: 6, useGrouping: false });
+      return `<button class="copy-num" type="button" data-act="copyNum" data-v="${n}" title="Copy">${n}</button>`;
+    });
+    return `${from} to ${to} ${esc((flip ? a : b).symbol)} per ${esc((flip ? b : a).symbol)}`;
+  }
+
+  // The same position to a different place is a new idea; so is a new reason to stay.
+  const moveKey = (m) => `move|${m.p.uid}|${m.pool.id}|${m.into ? m.into.id : ''}`;
+  const stayKey = (s) => `stay|${s.p.uid}|${s.why}`;
+
+  function moveRow(m) {
+    const p = m.p, name = `${esc(pairText(p))} <span class="dim">#${esc(p.id)} · ${poolName(p.dex, p.feeTier)}</span>`;
+    const who = state.wallets.length > 1 ? ` <span class="dim">· ${esc(walletName(p.owner))}</span>` : '';
+    const dest = m.into ? `your #${esc(m.into.id)} (${poolName(m.into.dex, m.into.feeTier)})` : m.samePool ? 'a new range in the same pool' : `${poolName(m.pool.dex, m.pool.fee)}`;
+    const now = m.inRange ? `Earning ${fmtPct(m.aprNow)} now` : `Out of range by ${fmtPct(Math.abs(m.distance) * 100)}, so earning nothing`;
+    const range = m.into ? '' : m.inRange ? ` Keep the same range: ${rangeText(m)}.` : ` Same width around today's price: ${rangeText(m)}.`;
+    const swap = m.swapUsd >= 0.01 ? ` It holds only ${esc((p.tick < p.tickLower ? p.token0 : p.token1).symbol)}, so about ${fmtUsd(m.swapUsd)} needs swapping first, or matching from your wallet.` : '';
+    const unwrap = m.sameTokens || m.into ? '' : ' This pool uses a different wrapped form of the same coin, which converts 1:1.';
+    const mine = m.mine ? ` You already have #${esc(m.mine.id)} there.` : '';
+    const pay = m.payback < 1 ? 'less than a day' : `${Math.ceil(m.payback)} day${Math.ceil(m.payback) === 1 ? '' : 's'}`;
+    return ideaRow({ id: moveKey(m), late: true, tag: badge('move', m.inRange ? 'Move' : 'Out of range'), title: `${name} → ${dest}${who}`, gain: m.gainYear, sub: `${fmtPct(m.aprNow)} → ${fmtPct(m.apr)} APR`,
+      why: `<b>${fmtUsd(p.value)}</b>. ${now}; there it would have earned <b>${fmtPct(m.apr)}</b> over the last 7 days and ${fmtPct(m.apr1)} over the last 24 hours, with your money counted in (${poolLink(m.pool)}).${range}${unwrap}${mine}${swap} Moving costs ${m.cost < 0.01 ? 'under $0.01' : 'about ' + fmtUsd(m.cost)}${m.swapFee >= 0.01 ? ' (gas and the swap)' : ' in gas'}, back in ${pay}.`,
+      act: outLink(listUrl(p.dex), `1. Remove on ${esc(p.dexLabel)}`) + outLink(addUrl(m.pool.dex, m.pool.id, m.into && m.into.id), `2. Add on ${esc(Y.DEXES[m.pool.dex].label)}`) });
+  }
+
+  const STAY_WHY = {
+    share: 'your money would be more than half of what earns in every pool of the pair, so the estimate would mostly be you paying yourself',
+    thin: `no pool of the pair holds the ${fmtUsd(I.RULES.minTvlUsd)} it takes for its fees to be steady enough to count on`,
+    cost: 'swapping half of it and moving would take over 30 days to earn back',
+    low: 'the pools of this pair pay too little to be worth it',
+  };
+
+  function stayWhy(s) {
+    const t = s.twin;
+    if (!t || (s.why !== 'own' && s.why !== 'thin')) return STAY_WHY[s.why];
+    const ids = t.list.map((q) => '#' + esc(q.id)).join(', '), many = t.list.length > 1;
+    if (s.why === 'thin') return `your ${ids} ${many ? 'are' : 'is'} in range, but ${STAY_WHY.thin}`;
+    const part = t.share > 0.995 ? `all of that pool's fees` : `${fmtPct(t.share * 100)} of that pool's fees`;
+    return `your ${ids} ${many ? 'are' : 'is'} in range and already collect${many ? '' : 's'} ${part} (${t.week < 0.01 ? 'under $0.01' : fmtUsd(t.week)} in the last 7 days), so moving this there would mostly compete with yourself`;
+  }
+
+  function renderIdeas() {
+    const el = $('ideas');
+    if (!state.positions.length && !state.account) { el.hidden = true; return; }
+    el.hidden = false;
+    const wallet = walletIdeas();
+    state.walletIdeas = wallet;
+    const book = state.book, wait = state.loading || state.bookLoading;
+    let moves = null;
+    if (book) {
+      const gasUsd = (key) => (Number(book.gasPrice[key] || 0n) / 1e18) * (state.nativeUsd[key] || 0);
+      moves = I.moveIdeas({ positions: state.positions.filter((p) => book.gasPrice[p.chain] != null), pools: book.pools, tokens: book.tokens, depth: book.depth, gasUsd });
+    }
+    const stays = moves ? moves.stays : [];
+    const notes = stays.map((s) => ({ key: stayKey(s), gain: null,
+      html: () => `<div>${esc(pairText(s.p))} #${esc(s.p.id)} (${fmtUsd(s.p.value)}), out by ${fmtPct(Math.abs(s.distance) * 100)}: ${stayWhy(s)}. ${hideBtn(stayKey(s), null)}</div>` }));
+    // Best first, whatever kind it is.
+    const ideas = [...wallet.map((i) => ({ key: i.key, gain: i.year, html: () => walletIdeaRow(i) })),
+      ...(moves ? moves.moves : []).map((m) => ({ key: moveKey(m), gain: m.gainYear, html: () => moveRow(m) }))].sort((a, b) => b.gain - a.gain);
+    const hid = (x) => isHidden(x.key, x.gain), list = (l) => l.map((x) => x.html()).join('');
+    const live = ideas.filter((x) => !hid(x)), stay = notes.filter((x) => !hid(x)), hidden = [...ideas, ...notes].filter(hid);
+    const untracked = state.account && !wallet.length && !state.positions.some((p) => isMine(p.owner));
+    const say = !moves ? (state.bookError ? '' : wait ? 'Checking pools…' : 'No positions to compare.')
+      : (live.length ? `${live.length} idea${live.length === 1 ? '' : 's'}` : ideas.length ? 'Nothing new right now.' : 'Nothing worth doing right now.')
+        + (wait ? ' Checking again…' : !state.account ? ' Connect a wallet to check its tokens too.' : untracked ? ' Track the connected wallet above to check its tokens too.' : '');
+    // Everything else is one line of links, each opening below, one at a time.
+    const checked = moves ? `${moves.checked} position${moves.checked === 1 ? '' : 's'} checked against ${moves.poolCount} pools of the same tokens`
+      + (moves.skipped.length ? `; ${moves.skipped.length} left out (under $${I.RULES.minMoveUsd}, no price, or a pool under a week old)` : '') + '. ' : '';
+    const more = {
+      notes: stay.length && [`${stay.length} not worth moving`, list(stay)],
+      hidden: hidden.length && [`${hidden.length} hidden`, list(hidden)],
+      how: moves && ['How this works', `<div>${checked}Estimates, not advice. They assume the last 7 days repeat, the price stays inside the range, and that each idea is the only one you do. Closing an out-of-range position makes its impermanent loss real. Pools are compared by the fees each unit of liquidity was actually paid, read from the chain, less what your own positions in the pool would lose to the new money, so a figure here can differ from the table's Est. APR.</div>`],
+    };
+    const cur = more[state.ideasOpen.more] ? state.ideasOpen.more : null, all = state.ideasOpen.all;
+    const links = (live.length > 3 ? `<button class="idea-hide" type="button" data-act="ideasOpen" data-sec="all">${all ? 'Show fewer' : `Show all ${live.length}`}</button>` : '')
+      + Object.keys(more).filter((k) => more[k]).map((k) => `<button class="idea-hide" type="button" data-act="ideasMore" data-sec="${k}" aria-expanded="${cur === k}">${more[k][0]}</button>`).join('');
+    el.innerHTML = `<div class="ideas-bar"><div class="panel-title">Recommendations</div><div class="ideas-say">${say}</div><div class="ideas-links">${links}</div></div>
+      ${state.bookError ? `<div class="ideas-more">Couldn't read the pools on ${esc(state.bookError)}. Try Refresh.</div>` : ''}
+      ${live.length ? `<div class="ideas-list">${list(all ? live : live.slice(0, 3))}</div>` : ''}
+      ${cur ? `<div class="ideas-more">${more[cur][1]}</div>` : ''}`;
   }
 
   // ---------- wallet connection (EIP-6963, with window.ethereum fallback) ----------
@@ -643,7 +1052,7 @@
     const prov = p.provider;
     state.provider = prov;
     if (prov.on) {
-      prov.on('accountsChanged', (accs) => { state.account = accs && accs[0] ? accs[0].toLowerCase() : null; state.funds = null; render(); loadFunds(); });
+      prov.on('accountsChanged', (accs) => { state.account = accs && accs[0] ? accs[0].toLowerCase() : null; state.funds = null; state.newPools = null; render(); loadFunds(); });
       prov.on('chainChanged', (id) => { state.chainId = parseInt(id, 16); render(); });
     }
   }
@@ -699,13 +1108,13 @@
   function disconnect() {
     const prov = state.provider;
     if (prov && prov.request) prov.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => {});
-    state.account = null; state.chainId = null; state.provider = null; state.funds = null;
+    state.account = null; state.chainId = null; state.provider = null; state.funds = null; state.newPools = null;
     store.del(K.rdns);
     render();
   }
 
   // ---------- transactions ----------
-  function setStatus(key, html, kind) { state.status[key] = { html, kind }; renderList(); }
+  function setStatus(key, html, kind) { state.status[key] = { html, kind }; renderList(); renderIdeas(); }
   const txLink = (h, chainKey) => `<a href="${Y.chainOf(chainKey).explorerTx}${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h.slice(0, 10))}…</a>`;
 
   async function waitReceipt(hash, rpcs) {
@@ -737,14 +1146,15 @@
   const reserveWei = (price, compoundGas) => 2n * (compoundGas || COMPOUND_GAS) * price;
   // Gas a wrap (deposit()) is costed at when it can't be estimated.
   const WRAP_GAS = 50000n;
+  // A position transfer, on the high side.
+  const SEND_GAS = 200000n;
   /**
-   * Native a top-up or an Add may wrap: the balance above the reserve, the
-   * compound or add's own gas and the wrap's, both at twice the gas price.
+   * Native a top-up or an Add may use: the balance above the reserve, the
+   * compound or add's own gas and that of `steps` wraps and unwraps, all at
+   * twice the gas price. Below zero is how much the wallet is short of it.
    */
-  const nativeSpare = (bal, price, compoundGas, wrapGas) => {
-    const keep = reserveWei(price, compoundGas) + 2n * compoundGas * price + 2n * wrapGas * price;
-    return bal > keep ? bal - keep : 0n;
-  };
+  const nativeRoom = (bal, price, compoundGas, wrapGas, steps) =>
+    bal - reserveWei(price, compoundGas) - 2n * compoundGas * price - 2n * BigInt(steps) * wrapGas * price;
 
   /**
    * Refuse a transaction that would leave the wallet below the native reserve
@@ -764,10 +1174,75 @@
     const after = balance - cost - value;
     if (after < reserve) {
       const f = (w) => fmtAmt(Number(w) / 1e18);
-      throw new Error(`Needs up to ${f(cost + value)} ${chain.native}${value ? ' (gas and the amount wrapped)' : ' for gas'} and the wallet has ${f(balance)} ${chain.native}; `
+      const e = new Error(`Needs up to ${f(cost + value)} ${chain.native}${value ? ' (gas and the amount wrapped)' : ' for gas'} and the wallet has ${f(balance)} ${chain.native}; `
         + `at least ${f(reserve)} ${chain.native} (twice the cost of a compound) must stay in the wallet. Add ${chain.native} and try again.`);
+      e.needNative = cost + value + reserve;
+      throw e;
     }
     return { balance, cost, after, reserve };
+  }
+
+  /** Send withdraw() or deposit() on a 1:1 wrapper and wait for it. */
+  async function convertNative(chainKey, step, unwrap, key, label) {
+    const chain = Y.chainOf(chainKey), amt = `${fmtAmt(Number(step.amount) / 1e18)} ${esc(unwrap ? step.name : chain.native)}`;
+    const to = esc(unwrap ? chain.native : step.name), pre = label ? label + ': ' : '';
+    setStatus(key, `${pre}${unwrap ? 'unwrap' : 'wrap'} ${amt} to ${to} in your wallet…`);
+    const hash = unwrap ? await sendTx(Y.SEL.withdraw + Y.word(step.amount), step.address) : await sendTx(Y.SEL.deposit, step.address, step.amount);
+    setStatus(key, `${pre}${unwrap ? 'unwrapping' : 'wrapping'} ${amt} ${txLink(hash, chainKey)}…`);
+    const rc = await waitReceipt(hash, chain.rpcs);
+    if (rc.status !== '0x1') throw new Error(`${unwrap ? 'Unwrapping ' + step.name : 'Wrapping ' + chain.native} failed`);
+  }
+
+  /** Everything an add or top-up has to convert before it, unwraps first since they pay for the wraps. */
+  async function runConversions(chainKey, x, compoundGas, key, label) {
+    for (const u of x.unwraps) await convertNative(chainKey, u, true, key, label);
+    for (const d of x.deposits) {
+      await checkNativeReserve(chainKey, d.address, Y.SEL.deposit, { value: d.amount, compoundGas });
+      await convertNative(chainKey, d, false, key, label);
+    }
+  }
+
+  /**
+   * Too little native for gas and the reserve, but WPLS or another 1:1 wrapper
+   * in the wallet: offer to unwrap enough of it first. Returns null when the
+   * wallet has (or now has) `need`, or why it can't be covered. Throws when the
+   * user turns the offer down. Never called once amounts to add are settled,
+   * since it may use the same WPLS.
+   */
+  async function coverGas(chainKey, need, key, what) {
+    const chain = Y.chainOf(chainKey), acct = state.account, f = (w) => fmtAmt(Number(w) / 1e18);
+    const read = await Promise.all([
+      Y.rpcCall('eth_getBalance', [acct, 'latest'], chain.rpcs), Y.rpcCall('eth_gasPrice', [], chain.rpcs),
+      ...chain.wrappers.map((w) => Y.ethCall(w.address, Y.SEL.balanceOf + Y.addrWord(acct), null, chain.rpcs).catch(() => '0x0')),
+    ]);
+    const bal = BigInt(read[0]), price = BigInt(read[1]);
+    if (bal >= need) return null;
+    const held = chain.wrappers.map((w, i) => ({ ...w, amount: BigInt(read[2 + i].slice(0, 66)) })).filter((w) => w.amount > 0n)
+      .sort((a, b) => (a.amount < b.amount ? 1 : -1));
+    // A tenth over, since the gas price moves, plus the unwraps' own gas.
+    let left = ((need - bal) * 11n) / 10n + 2n * WRAP_GAS * price * BigInt(held.length);
+    const steps = [];
+    for (const w of held) { if (left <= 0n) break; const amount = w.amount < left ? w.amount : left; steps.push({ ...w, amount }); left -= amount; }
+    const got = steps.reduce((s, w) => s + w.amount, 0n);
+    const have = `the wallet has ${f(bal)} ${chain.native}`;
+    if (bal + got < need) return `${have}${got > 0n ? ` and only ${steps.map((w) => `${f(w.amount)} ${w.name}`).join(' and ')} to unwrap` : ''}`;
+    if (bal < WRAP_GAS * price * BigInt(steps.length)) return `${have}, too little even to pay for unwrapping the ${steps.map((w) => w.name).join(' and ')} it holds`;
+    const list = steps.map((w) => `${f(w.amount)} ${w.name}`).join(' and ');
+    const ok = await simpleConfirm(`Unwrap ${steps.map((w) => w.name).join(' and ')} for gas?`,
+      `${what} needs ${f(need)} ${chain.native} in the wallet: its gas, and the reserve that always stays. You have ${f(bal)} ${chain.native}. `
+      + `Unwrapping ${list} covers it, 1:1 through the token's own contract, in ${steps.length === 1 ? 'one transaction' : steps.length + ' transactions'} before the ${what.toLowerCase().replace(/^an? /, '')}.`);
+    if (!ok) throw new Error(`Not enough ${chain.native} for gas, and unwrapping was turned down. Nothing was sent.`);
+    if (state.chainId !== chain.id) await switchChain(chainKey);
+    for (const w of steps) await convertNative(chainKey, w, true, key, '');
+    return null;
+  }
+
+  /** checkNativeReserve, with the offer to unwrap when it falls short. */
+  async function reserveOrUnwrap(chainKey, to, data, opts, key, what) {
+    try { return await checkNativeReserve(chainKey, to, data, opts); } catch (e) {
+      if (!e.needNative || await coverGas(chainKey, e.needNative, key, what)) throw e;
+      return checkNativeReserve(chainKey, to, data, opts);
+    }
   }
 
   async function ensureAllowance(g, token, need, label) {
@@ -822,28 +1297,32 @@
   const hasWrappedSide = (g) => !!unwrapPlan(g, 0n, 0n, true);
 
   /**
-   * What the wallet could add on top of the fees: its balances of both tokens
-   * and, for a WPLS/WETH side, native above the reserve (after the compound
-   * and the wrap, both at twice the gas price). Null when it can't be read.
+   * What the wallet could add on top of the fees, read fresh: its balances of
+   * both tokens and, for a wrapped side, native above the reserve and the
+   * chain's other wrappers (see walletPlan).
    */
   async function topUpContext(g, f0, f1, gas) {
     const chain = Y.chainOf(g.chain), rpcs = chain.rpcs, acct = state.account, t = g.target;
-    const wrappedIndex = g.token0.address === chain.wrapped ? 0 : g.token1.address === chain.wrapped ? 1 : -1;
+    const wraps = [g.token0, g.token1].some((k) => Y.wrapperOf(g.chain, k.address));
+    const addrs = [...new Set([g.token0.address, g.token1.address, ...chain.wrappers.map((w) => w.address)])];
     const bal = (tok) => Y.ethCall(tok, Y.SEL.balanceOf + Y.addrWord(acct), null, rpcs).then((h) => Y.wordsOf(h)[0]);
-    const [ps, w0, w1, nativeHex, priceHex, wrapGasHex] = await Promise.all([
+    const [ps, nativeHex, priceHex, wrapGasHex, ...bals] = await Promise.all([
       Y.ethCall(t.poolId, Y.SEL[Y.DEXES[g.dex].poolState || 'slot0'], null, rpcs),
-      bal(g.token0.address), bal(g.token1.address),
       Y.rpcCall('eth_getBalance', [acct, 'latest'], rpcs),
       Y.rpcCall('eth_gasPrice', [], rpcs),
-      wrappedIndex < 0 ? '0x0' : Y.rpcCall('eth_estimateGas', [{ from: acct, to: chain.wrapped, data: Y.SEL.deposit, value: '0x1' }], rpcs).catch(() => '0x' + WRAP_GAS.toString(16)),
+      wraps ? Y.rpcCall('eth_estimateGas', [{ from: acct, to: chain.wrapped, data: Y.SEL.deposit, value: '0x1' }], rpcs).catch(() => '0x' + WRAP_GAS.toString(16)) : '0x0',
+      ...addrs.map(bal),
     ]);
     const w = Y.wordsOf(ps), price = BigInt(priceHex), compoundGas = gas && gas.units ? gas.units : COMPOUND_GAS;
-    const nativeBal = BigInt(nativeHex);
-    const native = wrappedIndex < 0 ? 0n : nativeSpare(nativeBal, price, compoundGas, BigInt(wrapGasHex));
-    const plan = Y.topUpPlan({ sqrtPriceX96: w[0].toString(), tick: Number(BigInt.asIntN(24, w[1])), tickLower: t.tickLower, tickUpper: t.tickUpper,
-      fee0: f0, fee1: f1, wallet0: w0, wallet1: w1, native, wrappedIndex });
-    return { ...plan, compoundGas, nativeBal, price, reserve: reserveWei(price, compoundGas), wrapCost: 2n * BigInt(wrapGasHex) * price };
+    // An unwrap costs about what a wrap does; never cost either below the default.
+    const wrapGas = BigInt(wrapGasHex) > WRAP_GAS ? BigInt(wrapGasHex) : WRAP_GAS, nativeBal = BigInt(nativeHex);
+    const plan = walletPlan({ ...t, sqrtPrice: w[0].toString(), tick: Number(BigInt.asIntN(24, w[1])) },
+      { tokens: Object.fromEntries(addrs.map((a, i) => [a, bals[i]])), native: nativeBal, price }, { fee0: f0, fee1: f1, compoundGas, wrapGas });
+    return { ...plan, compoundGas, nativeBal, price, reserve: reserveWei(price, compoundGas), stepCost: 2n * wrapGas * price };
   }
+  /** Native spent by a top-up's conversions: what is wrapped less what is unwrapped, and their gas. */
+  const conversionSpend = (tu, x) => x.wrapped - x.unwrapped + tu.stepCost * BigInt(x.steps);
+  const convertLabel = (x) => (!x.steps ? 'Confirm in wallet' : !x.unwraps.length ? 'Wrap, then confirm in wallet' : 'Convert, then confirm in wallet');
 
   async function runGroup(g, mode, opts = {}) {
     const label = `${esc(g.token0.symbol)}/${esc(g.token1.symbol)}`;
@@ -876,10 +1355,11 @@
         // approval goes through and the compound is refused after it.
         const [balHex, priceHex] = await Promise.all([Y.rpcCall('eth_getBalance', [acct, 'latest'], rpcs), Y.rpcCall('eth_gasPrice', [], rpcs)]);
         const need = 4n * COMPOUND_GAS * BigInt(priceHex);
-        if (BigInt(balHex) < need) {
+        const short = BigInt(balHex) < need && await coverGas(g.chain, need, g.statusKey || g.key, 'A compound');
+        if (short) {
           const f = (w) => fmtAmt(Number(w) / 1e18);
           throw new Error(`A compound needs about ${f(need / 2n)} ${chain.native} for gas and at least as much again must stay in the wallet (${f(need)} ${chain.native} in all); `
-            + `the wallet has ${f(BigInt(balHex))} ${chain.native}. Add ${chain.native} and try again.`);
+            + `${short}. Add ${chain.native} and try again.`);
         }
         const t = g.target;
         const onchain = await Y.readPosition(g.nfpm, t.id, rpcs);
@@ -907,29 +1387,22 @@
       // Final dry run of the exact bytes the wallet will sign.
       await Y.ethCall(g.nfpm, data, acct, rpcs);
       const gas = await gasQuote(g.nfpm, data, g.chain);
-      const native = await checkNativeReserve(g.chain, g.nfpm, data, { compoundGas: mode === 'compound' && gas ? gas.units : null });
+      const native = await reserveOrUnwrap(g.chain, g.nfpm, data, { compoundGas: mode === 'compound' && gas ? gas.units : null },
+        g.statusKey || g.key, mode === 'compound' ? 'A compound' : 'A collect');
 
       let unwrapped = mode === 'collect' && !!unwrapPlan(g, f0, f1, state.prefs.unwrapNative);
       let fromWalletUsd = 0;
       if (!opts.skipConfirm) {
         // Compound all stays fees-only: only a single compound offers the top-up.
         const topUp = mode === 'compound' ? await topUpContext(g, f0, f1, gas).catch(() => null) : null;
-        const res = await confirmModal(g, mode, { u0, u1, claimUsd, summary, gas, native, count: ids.length, topUp });
+        const res = await confirmModal(g, mode, { u0, u1, claimUsd, summary, gas, native, count: ids.length, topUp, start: opts.start || 0 });
         if (!res.ok) { delete state.status[g.statusKey || g.key]; renderList(); return false; }
         if (mode === 'compound' && topUp && res.topUp > 0) {
           const x = Y.topUpAt(topUp, res.topUp);
           const deadline = Math.floor(Date.now() / 1000) + 20 * 60;
-          if (x.wrap > 0n) {
-            // The position manager pays a side all in native or all in the
-            // wrapped token, never a mix, so native is wrapped first.
-            const wrapped = Y.chainOf(g.chain).wrapped;
-            await checkNativeReserve(g.chain, wrapped, Y.SEL.deposit, { value: x.wrap, compoundGas: topUp.compoundGas });
-            setStatus(g.statusKey || g.key, `${label}: wrap ${fmtAmt(Number(x.wrap) / 1e18)} ${esc(chain.native)} in your wallet…`);
-            const wh = await sendTx(Y.SEL.deposit, wrapped, x.wrap);
-            setStatus(g.statusKey || g.key, `${label}: wrapping ${txLink(wh, g.chain)}…`);
-            const wrc = await waitReceipt(wh, rpcs);
-            if (wrc.status !== '0x1') throw new Error('Wrapping ' + chain.native + ' failed');
-          }
+          // The position manager pays a side all in native or all in the wrapped
+          // token, never a mix, so native and other wrappers are converted first.
+          await runConversions(g.chain, x, topUp.compoundGas, g.statusKey || g.key, label);
           await ensureAllowance(g, g.token0, x.n0, label);
           await ensureAllowance(g, g.token1, x.n1, label);
           setStatus(g.statusKey || g.key, 'Simulating with the top-up…');
@@ -988,23 +1461,25 @@
     }
   }
 
+  const conversionNote = (conv) => (!conv.length ? ''
+    : `<div class="dep-from" style="text-align:left;margin-top:8px"><span class="w">First ${esc(conv.join(', then '))}: ${conv.length === 1 ? 'its own transaction' : conv.length + ' transactions'}</span></div>`);
+
   function confirmModal(g, mode, d) {
     const s = d.summary;
     const sym0 = esc(g.token0.symbol), sym1 = esc(g.token1.symbol);
     const rows = [
       ['From', `${d.count} position${d.count === 1 ? '' : 's'} · ${esc(walletName(g.owner))}`],
-      ['Claimable', `${fmtAmt(d.u0)} ${sym0} + ${fmtAmt(d.u1)} ${sym1}<br><span style="color:var(--gold)">${fmtUsd(d.claimUsd)}</span>`],
+      ['Claimable', `${fmtAmt(d.u0)} ${sym0} + ${fmtAmt(d.u1)} ${sym1} <span class="sub">· <span style="color:var(--gold)">${fmtUsd(d.claimUsd)}</span></span>`],
     ];
     if (mode === 'compound') {
       rows.push(['Adds to', `#${esc(s.t.id)} · ${feePct(s.t.feeTier)}${s.t.estApr == null ? '' : ` · est. ${fmtPct(s.t.estApr)} APR`}`]);
-      rows.push(['Fees left in wallet', `<span id="mLeft">${fmtAmt(Math.max(0, s.left0))} ${sym0} + ${fmtAmt(Math.max(0, s.left1))} ${sym1}<br>${fmtUsd(s.leftUsd)}</span>`]);
+      rows.push(['Fees left in wallet', `<span id="mLeft">${fmtAmt(Math.max(0, s.left0))} ${sym0} + ${fmtAmt(Math.max(0, s.left1))} ${sym1} <span class="sub">· ${fmtUsd(s.leftUsd)}</span></span>`]);
     }
-    rows.push(['Network', esc(g.chainName)]);
-    rows.push(['Network fee', d.gas ? `≈ ${fmtAmt(d.gas.native)} ${esc(d.gas.symbol)}${d.gas.usd ? ` (${fmtUsd(d.gas.usd)})` : ''}` : 'Your wallet will show it']);
+    rows.push([`${esc(g.chainName)} fee`, d.gas ? `≈ ${fmtAmt(d.gas.native)} ${esc(d.gas.symbol)}${d.gas.usd ? ` (${fmtUsd(d.gas.usd)})` : ''}` : 'Your wallet will show it']);
     if (d.native) {
       const chain = Y.chainOf(g.chain);
       rows.push([`${esc(chain.native)} left after gas`, `≥ <span id="mNative">${fmtAmt(Number(d.native.after) / 1e18)}</span> ${esc(chain.native)}`
-        + (d.native.reserve > 0n ? `<br><span style="color:var(--dim)">keeps at least ${fmtAmt(Number(d.native.reserve) / 1e18)}</span>` : '')]);
+        + (d.native.reserve > 0n ? ` <span class="sub">· keeps at least ${fmtAmt(Number(d.native.reserve) / 1e18)}</span>` : '')]);
     }
     const leftShare = mode === 'compound' && d.claimUsd > 0 ? s.leftUsd / d.claimUsd : 0;
     const tu = mode === 'compound' ? d.topUp : null;
@@ -1015,9 +1490,9 @@
     /**
      * The panel at the top: everything going into the position, per token and
      * in total, split between the fees and the wallet. Amounts are token units;
-     * w0/w1 include native wrapped for that side (`wrap`, raw wei).
+     * w0/w1 include what is converted for that side; `conv` lists those steps.
      */
-    const deposit = ({ a0, a1, f0, f1, w0, w1, wrap = 0n, approx }) => {
+    const deposit = ({ a0, a1, f0, f1, w0, w1, conv = [], approx }) => {
       const feesUsd = f0 * usd0 + f1 * usd1, walletUsd = w0 * usd0 + w1 * usd1, total = feesUsd + walletUsd;
       const fromWallet = w0 > 0 || w1 > 0;
       const from = (f, w, sym) => (!(f > 0 || w > 0) ? 'none at this range'
@@ -1032,7 +1507,7 @@
           : 'All of it fees: nothing comes out of your wallet'}${usd0 > 0 && usd1 > 0 ? '' : ' · a token has no price, so the $ total leaves it out'}</div>
         <div class="dep-tok"><span class="dep-amt">${fmtAmt(a0)}<span class="sym">${sym0}</span></span><span class="dep-from">${from(f0, w0, sym0)}</span></div>
         <div class="dep-tok"><span class="dep-amt">${fmtAmt(a1)}<span class="sym">${sym1}</span></span><span class="dep-from">${from(f1, w1, sym1)}</span></div>
-        ${wrap > 0n ? `<div class="dep-from" style="text-align:left;margin-top:6px"><span class="w">Includes ${fmtAmt(Number(wrap) / 1e18)} ${nat} from your wallet, wrapped to W${nat} first</span></div>` : ''}
+        ${conversionNote(conv)}
         ${fromWallet && total > 0 ? `<div class="dep-bar" aria-hidden="true"><span class="f" style="width:${fp}%"></span><span class="w" style="width:${100 - fp}%"></span></div>
           <div class="dep-legend"><span>Fees ${fp}%</span><span>Your wallet ${100 - fp}%</span></div>` : ''}` };
     };
@@ -1045,11 +1520,10 @@
       const l0 = units(tu.fee0 - x.s0.fromFees, d0), l1 = units(tu.fee1 - x.s1.fromFees, d1);
       return {
         dep: deposit({ a0: units(x.n0, d0), a1: units(x.n1, d1), f0: units(x.s0.fromFees, d0), f1: units(x.s1.fromFees, d1),
-          w0: units(x.s0.fromWallet + x.s0.fromNative, d0), w1: units(x.s1.fromWallet + x.s1.fromNative, d1), wrap: x.wrap, approx: true }),
-        left: `${fmtAmt(Math.max(0, l0))} ${sym0} + ${fmtAmt(Math.max(0, l1))} ${sym1}<br>${fmtUsd(Math.max(0, l0) * usd0 + Math.max(0, l1) * usd1)}`,
-        wraps: x.wrap > 0n,
-        // Wrapping spends native twice over: the amount, and the wrap's own gas.
-        nativeAfter: d.native ? Number(d.native.after - (x.wrap > 0n ? x.wrap + tu.wrapCost : 0n)) / 1e18 : null,
+          w0: units(x.n0 - x.s0.fromFees, d0), w1: units(x.n1 - x.s1.fromFees, d1), conv: conversionWords(g.chain, x), approx: true }),
+        left: `${fmtAmt(Math.max(0, l0))} ${sym0} + ${fmtAmt(Math.max(0, l1))} ${sym1} <span class="sub">· ${fmtUsd(Math.max(0, l0) * usd0 + Math.max(0, l1) * usd1)}</span>`,
+        yes: convertLabel(x),
+        nativeAfter: d.native ? Number(d.native.after - conversionSpend(tu, x)) / 1e18 : null,
       };
     };
     const slider = !canTopUp ? (tu ? `<p class="note">Your wallet has nothing more that fits this range, so only the fees go in.</p>` : '') : `
@@ -1068,7 +1542,8 @@
         ${rows.map(([k, v]) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}
         ${mode === 'collect' && hasWrappedSide(g) ? `<label class="modal-toggle"><input type="checkbox" id="mUnwrap"${state.prefs.unwrapNative ? ' checked' : ''}>
           Receive W${esc(Y.chainOf(g.chain).native)} as ${esc(Y.chainOf(g.chain).native)}</label>` : ''}
-        ${mode === 'compound' ? `<p class="note">One transaction collects the fees to your wallet and adds what fits the target's range. ${canTopUp ? `By default only the fees go in. Move the slider to add ${sym0} and ${sym1} from your wallet as well, up to what fits the range at today's price${tu.wrappedIndex >= 0 ? `, including ${nat} (wrapped to W${nat} in a separate transaction first)` : ''}. At least ${fmtAmt(Number(tu.reserve) / 1e18)} ${nat}, twice the cost of this compound, always stays in the wallet.` : `Only these fees are added; tokens already in your wallet are not used.`} Fees that don't fit stay in your wallet${leftShare > 0.25 ? `. <span id="mLop" style="color:var(--warn)">The fees are lopsided for this range, so a large share is left over${canTopUp ? '; the slider can use it up' : ''}.</span>` : '.'} Minimums are set ${(state.prefs.slippageBps / 100).toFixed(2)}% under the simulation.</p>` : `<p class="note">Fees go to your wallet; nothing is re-added.${hasWrappedSide(g) ? ` With the box ticked, the W${esc(Y.chainOf(g.chain).native)} arrives unwrapped as ${esc(Y.chainOf(g.chain).native)} in the same transaction; the other token is unchanged.` : ''}</p>`}
+        ${leftShare > 0.25 ? `<p class="note warn" id="mLop">The fees are lopsided for this range, so a large share is left over${canTopUp ? '; the slider can use it up' : ''}.</p>` : ''}
+        ${mode === 'compound' ? `<details class="note"><summary>How this works</summary><p>One transaction collects the fees to your wallet and adds what fits the target's range. ${canTopUp ? `By default only the fees go in. Move the slider to add ${sym0} and ${sym1} from your wallet as well, up to what fits the range at today's price${tu.wraps[0] || tu.wraps[1] ? `, counting ${esc(nativeForms(g.chain))}, which convert into each other 1:1 (each conversion is its own transaction first)` : ''}. At least ${fmtAmt(Number(tu.reserve) / 1e18)} ${nat}, twice the cost of this compound, always stays in the wallet.` : `Only these fees are added; tokens already in your wallet are not used.`} Fees that don't fit stay in your wallet. Minimums are set ${(state.prefs.slippageBps / 100).toFixed(2)}% under the simulation.</p></details>` : `<p class="note">Fees go to your wallet; nothing is re-added.${hasWrappedSide(g) ? ` With the box ticked, the W${esc(Y.chainOf(g.chain).native)} arrives unwrapped as ${esc(Y.chainOf(g.chain).native)} in the same transaction; the other token is unchanged.` : ''}</p>`}
         ${gasHeavy ? '<p class="note warn">The network fee is more than a fifth of what you are claiming.</p>' : ''}
         <div class="modal-actions"><button class="btn" type="button" id="mNo">Cancel</button><button class="btn primary" type="button" id="mYes">Confirm in wallet</button></div>
       </div></div>`;
@@ -1097,8 +1572,9 @@
           if ($('mNative') && v.nativeAfter != null) $('mNative').textContent = fmtAmt(v.nativeAfter);
           if ($('mLop')) $('mLop').hidden = true;
           $('mPct').textContent = t === 1 ? 'Most that fits' : Math.round(t * 100) + '%';
-          $('mYes').textContent = v.wraps ? 'Wrap, then confirm in wallet' : 'Confirm in wallet';
+          $('mYes').textContent = v.yes;
         });
+        if (d.start > 0) { range.value = String(Math.round(d.start * 1000)); range.dispatchEvent(new Event('input')); }
       }
       const onKey = (e) => { if (e.key === 'Escape') done(false); };
       document.addEventListener('keydown', onKey);
@@ -1133,8 +1609,8 @@
    *      set minimums from the simulation less slippage.
    *   4. Final dry run and reserve check, then the wallet signs.
    */
-  async function runAdd(p) {
-    const a = addOffer(p);
+  async function runAdd(p, opts) {
+    const a = addOffer(p, opts);
     if (!a.ok) return false;
     const t = a.target, g = { ...soloGroup(t), statusKey: p.uid }, key = g.statusKey;
     const label = `${esc(g.token0.symbol)}/${esc(g.token1.symbol)}`, acct = state.account;
@@ -1157,27 +1633,22 @@
       if ('0x' + Y.wordsOf(ownerHex)[0].toString(16).padStart(40, '0') !== acct) throw new Error(`The connected wallet no longer holds #${t.id}. Refresh the page.`);
       if (onchain.token0 !== g.token0.address || onchain.token1 !== g.token1.address) throw new Error('Position does not match this pair');
       const need = 4n * COMPOUND_GAS * BigInt(priceHex);
-      if (BigInt(balHex) < need) {
+      const short = BigInt(balHex) < need && await coverGas(g.chain, need, key, 'An add');
+      if (short) {
         const f = (w) => fmtAmt(Number(w) / 1e18);
         throw new Error(`An add needs about ${f(need / 2n)} ${chain.native} for gas and at least as much again must stay in the wallet (${f(need)} ${chain.native} in all); `
-          + `the wallet has ${f(BigInt(balHex))} ${chain.native}. Add ${chain.native} and try again.`);
+          + `${short}. Add ${chain.native} and try again.`);
       }
       const tu = await topUpContext(g, 0n, 0n, null);
+      if (tu.gasShort > 0n) throw new Error(`The wallet is ${fmtAmt(Number(tu.gasShort) / 1e18)} ${chain.native} short of what an add needs for gas and the reserve. Add ${chain.native} and try again.`);
       if (!(tu.lMax > 0)) throw new Error('Your wallet has nothing that fits this range at the current price.');
       const res = await addModal(g, tu);
       const x = res.ok ? Y.topUpAt(tu, res.t) : null;
       if (!x || (x.n0 === 0n && x.n1 === 0n)) { delete state.status[key]; renderList(); return false; }
 
-      if (x.wrap > 0n) {
-        // The position manager pays a side all in native or all in the
-        // wrapped token, never a mix, so native is wrapped first.
-        await checkNativeReserve(g.chain, chain.wrapped, Y.SEL.deposit, { value: x.wrap, compoundGas: tu.compoundGas });
-        setStatus(key, `${label}: wrap ${fmtAmt(Number(x.wrap) / 1e18)} ${esc(chain.native)} in your wallet…`);
-        const wh = await sendTx(Y.SEL.deposit, chain.wrapped, x.wrap);
-        setStatus(key, `${label}: wrapping ${txLink(wh, g.chain)}…`);
-        const wrc = await waitReceipt(wh, rpcs);
-        if (wrc.status !== '0x1') throw new Error('Wrapping ' + chain.native + ' failed');
-      }
+      // The position manager pays a side all in native or all in the wrapped
+      // token, never a mix, so native and other wrappers are converted first.
+      await runConversions(g.chain, x, tu.compoundGas, key, label);
       await ensureAllowance(g, g.token0, x.n0, label);
       await ensureAllowance(g, g.token1, x.n1, label);
 
@@ -1222,27 +1693,31 @@
     const view = (pos) => {
       const x = Y.topUpAt(tu, pos);
       const a0 = units(x.n0, d0), a1 = units(x.n1, d1), total = a0 * usd0 + a1 * usd1;
-      const from = (a, s, held, dec, i) => (!(a > 0) ? 'none at this range'
-        : tu.wrappedIndex === i && s.fromNative > 0n
-          ? `${fmtAmt(units(s.fromWallet, dec))} W${nat} you hold<br><span class="w">+ ${fmtAmt(Number(s.fromNative) / 1e18)} ${nat} wrapped first</span>`
-          : `of ${fmtAmt(units(held, dec))} in your wallet`);
-      const nativeAfter = tu.nativeBal - 2n * tu.compoundGas * tu.price - (x.wrap > 0n ? x.wrap + tu.wrapCost : 0n);
+      const wrapNames = x.unwraps.map((c) => esc(c.name)).join(' and ');
+      const from = (a, s, held, dec, sym) => {
+        if (!(a > 0)) return 'none at this range';
+        if (!(s.fromNative > 0n || s.fromOther > 0n)) return `of ${fmtAmt(units(held, dec))} in your wallet`;
+        return [s.fromWallet > 0n ? `${fmtAmt(units(s.fromWallet, dec))} ${sym} you hold` : '',
+          s.fromNative > 0n ? `<span class="w">+ ${fmtAmt(Number(s.fromNative) / 1e18)} from ${nat}</span>` : '',
+          s.fromOther > 0n ? `<span class="w">+ ${fmtAmt(Number(s.fromOther) / 1e18)} from ${wrapNames}</span>` : ''].filter(Boolean).join('<br>');
+      };
+      const nativeAfter = tu.nativeBal - 2n * tu.compoundGas * tu.price - conversionSpend(tu, x);
       return {
-        empty: x.n0 === 0n && x.n1 === 0n, wraps: x.wrap > 0n, nativeAfter: Number(nativeAfter) / 1e18,
+        empty: x.n0 === 0n && x.n1 === 0n, yes: convertLabel(x), nativeAfter: Number(nativeAfter) / 1e18,
         html: `<div class="dep-h"><span>Going into #${esc(t.id)}</span><span class="dep-badge">all from your wallet</span></div>
           <div class="dep-total">≈ ${fmtUsd(total)}</div>
           <div class="dep-sub">${usd0 > 0 && usd1 > 0 ? 'Your own tokens, at the pool\'s current price' : 'A token has no price, so the $ total leaves it out'}</div>
-          <div class="dep-tok"><span class="dep-amt">${fmtAmt(a0)}<span class="sym">${sym0}</span></span><span class="dep-from">${from(a0, x.s0, tu.wallet0, d0, 0)}</span></div>
-          <div class="dep-tok"><span class="dep-amt">${fmtAmt(a1)}<span class="sym">${sym1}</span></span><span class="dep-from">${from(a1, x.s1, tu.wallet1, d1, 1)}</span></div>`,
+          <div class="dep-tok"><span class="dep-amt">${fmtAmt(a0)}<span class="sym">${sym0}</span></span><span class="dep-from">${from(a0, x.s0, tu.wallet0, d0, sym0)}</span></div>
+          <div class="dep-tok"><span class="dep-amt">${fmtAmt(a1)}<span class="sym">${sym1}</span></span><span class="dep-from">${from(a1, x.s1, tu.wallet1, d1, sym1)}</span></div>
+          ${conversionNote(conversionWords(g.chain, x))}`,
       };
     };
     const v0 = view(1);
     const rows = [
       ['Into', `#${esc(t.id)} · ${feePct(t.feeTier)} · ${t.inRange ? 'in range' : 'out of range'}${t.estApr == null ? '' : ` · est. ${fmtPct(t.estApr)} APR`}`],
       ['From', esc(walletName(g.owner))],
-      ['Network', esc(g.chainName)],
-      ['Network fee', 'Your wallet will show it, plus any approvals'],
-      [`${nat} left after gas`, `≈ <span id="mNative">${fmtAmt(v0.nativeAfter)}</span> ${nat}<br><span style="color:var(--dim)">keeps at least ${fmtAmt(Number(tu.reserve) / 1e18)}</span>`],
+      [`${esc(g.chainName)} fee`, 'Your wallet will show it, plus any approvals'],
+      [`${nat} left after gas`, `≈ <span id="mNative">${fmtAmt(v0.nativeAfter)}</span> ${nat} <span class="sub">· keeps at least ${fmtAmt(Number(tu.reserve) / 1e18)}</span>`],
     ];
     const single = !t.inRange ? (t.tick < t.tickLower ? sym0 : sym1) : null;
     return new Promise((resolve) => {
@@ -1257,8 +1732,8 @@
         </div>
         ${rows.map(([k, v]) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}
         ${single ? `<p class="note warn">#${esc(t.id)} is out of range, so it takes only ${single} and earns no fees until the price comes back into its range.</p>` : ''}
-        <p class="note">Adds ${sym0} and ${sym1} from your wallet to #${esc(t.id)}. Its unclaimed fees are not touched (Compound or Collect does that). Nothing is swapped: the amounts are what fits the range at today's price, and the rest stays in your wallet.${tu.wrappedIndex >= 0 ? ` When the W${nat} you hold isn't enough, ${nat} is wrapped to W${nat} in a separate transaction first.` : ''} At least ${fmtAmt(Number(tu.reserve) / 1e18)} ${nat}, twice the cost of a compound, always stays in the wallet. A simulation after you confirm sets the exact amounts, with minimums ${(state.prefs.slippageBps / 100).toFixed(2)}% under it.</p>
-        <div class="modal-actions"><button class="btn" type="button" id="mNo">Cancel</button><button class="btn primary" type="button" id="mYes">${v0.wraps ? 'Wrap, then confirm in wallet' : 'Confirm in wallet'}</button></div>
+        <details class="note"><summary>How this works</summary><p>Adds ${sym0} and ${sym1} from your wallet to #${esc(t.id)}. Its unclaimed fees are not touched (Compound or Collect does that). Nothing is swapped: the amounts are what fits the range at today's price, and the rest stays in your wallet.${tu.wraps[0] || tu.wraps[1] ? ` ${esc(nativeForms(g.chain))} convert into each other 1:1 through their own contracts, so any of them can pay the wrapped side; each conversion is a separate transaction first.` : ''} At least ${fmtAmt(Number(tu.reserve) / 1e18)} ${nat}, twice the cost of a compound, always stays in the wallet. A simulation after you confirm sets the exact amounts, with minimums ${(state.prefs.slippageBps / 100).toFixed(2)}% under it.</p></details>
+        <div class="modal-actions"><button class="btn" type="button" id="mNo">Cancel</button><button class="btn primary" type="button" id="mYes">${v0.yes}</button></div>
       </div></div>`;
       const range = $('mTop');
       const done = (ok) => { const pos = Number(range.value) / 1000; root.innerHTML = ''; document.removeEventListener('keydown', onKey); resolve({ ok, t: pos }); };
@@ -1268,7 +1743,7 @@
         $('mNative').textContent = fmtAmt(v.nativeAfter);
         $('mPct').textContent = pos === 1 ? 'Most that fits' : Math.round(pos * 100) + '%';
         $('mYes').disabled = v.empty;
-        $('mYes').textContent = v.wraps ? 'Wrap, then confirm in wallet' : 'Confirm in wallet';
+        $('mYes').textContent = v.yes;
       });
       const onKey = (e) => { if (e.key === 'Escape') done(false); };
       document.addEventListener('keydown', onKey);
@@ -1394,6 +1869,22 @@
       };
       ask();
     });
+  }
+
+  /**
+   * Before the address is typed: if the wallet can't pay for a send and keep
+   * the reserve, offer to unwrap. False only when that was turned down or
+   * failed; a shortage it can't cover is reported by the send's own check.
+   */
+  async function gasForSend(p) {
+    try {
+      const price = BigInt(await Y.rpcCall('eth_gasPrice', [], Y.chainOf(p.chain).rpcs));
+      await coverGas(p.chain, reserveWei(price) + 2n * SEND_GAS * price, p.uid, 'A send');
+      return true;
+    } catch (e) {
+      setStatus(p.uid, esc(e && e.code === 4001 ? 'Rejected in wallet.' : (e.message || String(e))), 'bad');
+      return false;
+    }
   }
 
   async function runSend(p, to) {
@@ -1553,23 +2044,45 @@
       state.running = true; renderList();
       const ok = await runGroup(g, act);
       state.running = false;
-      if (ok) await refresh(); else renderList();
+      if (ok) await refresh(); else { renderList(); renderIdeas(); }
+    } else if (act === 'copyNum') {
+      try { await navigator.clipboard.writeText(el.dataset.v); } catch (_) { return; }
+      el.classList.add('copied'); setTimeout(() => el.classList.remove('copied'), 1200);
+    } else if (act === 'ideaHide' || act === 'ideaUnhide') {
+      setHidden(el.dataset.key, act === 'ideaUnhide' ? undefined : el.dataset.gain === '' ? null : Number(el.dataset.gain));
+      renderIdeas();
+    } else if (act === 'ideasOpen') {
+      state.ideasOpen[el.dataset.sec] = !state.ideasOpen[el.dataset.sec]; renderIdeas();
+    } else if (act === 'ideasMore') {
+      state.ideasOpen.more = state.ideasOpen.more === el.dataset.sec ? null : el.dataset.sec; renderIdeas();
+    } else if (act === 'ideaAdd' || act === 'ideaTopup' || act === 'ideaCollect') {
+      const idea = (state.walletIdeas || []).find((x) => x.key === el.dataset.idea);
+      if (!idea || state.running) return;
+      state.running = true; renderList(); renderIdeas();
+      // Straight at the position the idea names, whatever Compound by pair says.
+      const pairOf = (p) => ({ ...(pairGroupOf(p) || soloGroup(p)), statusKey: p.uid });
+      const ok = act === 'ideaAdd' ? await runAdd(idea.p, { direct: true })
+        : act === 'ideaTopup' ? await runGroup(pairOf(idea.p), 'compound', { start: 1 })
+          : await runGroup({ ...idea.g, statusKey: idea.g.positions[0].uid }, 'collect');
+      state.running = false;
+      if (ok) await refresh(); else { renderList(); renderIdeas(); }
     } else if (act === 'add') {
       const p = state.positions.find((x) => x.uid === el.dataset.uid);
       if (!p || state.running) return;
       state.running = true; renderList();
       const ok = await runAdd(p);
       state.running = false;
-      if (ok) await refresh(); else renderList();
+      if (ok) await refresh(); else { renderList(); renderIdeas(); }
     } else if (act === 'send') {
       const p = state.positions.find((x) => x.uid === el.dataset.uid);
       if (!p || state.running) return;
-      const res = await sendModal(p);
-      if (!res) return;
       state.running = true; renderList();
+      const covered = await gasForSend(p);
+      const res = covered ? await sendModal(p) : null;
+      if (!res) { state.running = false; renderList(); renderIdeas(); return; }
       const ok = await runSend(p, res.to);
       state.running = false;
-      if (ok) await refresh(); else renderList();
+      if (ok) await refresh(); else { renderList(); renderIdeas(); }
     } else if (act === 'compoundAll') {
       compoundAll();
     } else if (act === 'net') {
@@ -1592,8 +2105,8 @@
   $('settingsBtn').addEventListener('click', settingsModal);
   $('forgetBtn').addEventListener('click', () => {
     if (!confirm('Forget every tracked wallet and setting stored by this page in this browser?')) return;
-    store.del(K.wallets); store.del(K.prefs); store.del(K.rdns);
-    state.wallets = []; state.prefs = Object.assign({}, DEFAULT_PREFS);
+    store.del(K.wallets); store.del(K.prefs); store.del(K.rdns); store.del(K.hidden);
+    state.hiddenIdeas = {}; state.wallets = []; state.prefs = Object.assign({}, DEFAULT_PREFS);
     state.positions = []; state.groups = []; state.updatedAt = null; state.status = {};
     render();
   });

@@ -36,6 +36,17 @@
       dexscreenerSlug: 'pulsechain',
       // Read from each PulseChain position manager's WETH9(), 2026-09-25.
       wrapped: '0xa1077a294dde1b09bb078844df40758a5d0f9a27',
+      // Every contract that swaps 1:1 with the native coin through deposit()
+      // and withdraw(). The second is Ethereum's WETH9, copied over by the fork:
+      // same bytecode, and what backs it here is PLS. Checked 2026-12-28: its
+      // PLS balance equals its totalSupply to the wei (33.29B). It is not the
+      // bridged WETH (0x02dc...3c3c), which is a different token and stays out.
+      wrappers: [
+        { address: '0xa1077a294dde1b09bb078844df40758a5d0f9a27', name: 'WPLS' },
+        { address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', name: 'native WETH' },
+      ],
+      multicall3: '0xca11bde05977b3631167028862be2a173976ca11',
+      blocksPerDay: 8640,
       addChain: { chainName: 'PulseChain', nativeCurrency: { name: 'Pulse', symbol: 'PLS', decimals: 18 },
         rpcUrls: ['https://rpc.pulsechain.com'], blockExplorerUrls: ['https://otter.pulsechain.com'] },
     },
@@ -55,10 +66,13 @@
       dexscreenerSlug: 'ethereum',
       // Read from the position manager's WETH9()/factory(), not recalled.
       wrapped: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+      wrappers: [{ address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', name: 'WETH' }],
       blocksPerDay: 7200,
     },
   };
   const chainOf = (key) => CHAINS[key] || CHAINS.pulsechain;
+  /** The chain's 1:1 native wrapper at this address, or null. */
+  const wrapperOf = (key, addr) => chainOf(key).wrappers.find((w) => w.address === addr) || null;
 
   const CFG = {
     // PulseChain aliases kept for callers written before multi-chain.
@@ -70,12 +84,17 @@
     // LibertySwap's Goldsky subgraph needs a key, so it goes through our Worker.
     lbsProxy: 'https://pnj.chingching.xyz',
     switchSubgraph: 'https://api.goldsky.com/api/public/project_cme16kgb0ib7s01unc3juduwk/subgraphs/analytics/v2.2.0/gn',
+    // LibertySwap's public pool list (no key, CORS *): which pools exist, no more.
+    lbsPools: 'https://apis.libertyswap.finance/pool/api/cached/pools/list?orderBy=tvlUSD&protocols=v3&chains=pulsechain&limit=100',
     rpcs: CHAINS.pulsechain.rpcs,
     explorerTx: CHAINS.pulsechain.explorerTx,
     dexscreener: 'https://api.dexscreener.com/tokens/v1/',
   };
 
   /**
+   * `factory` is each manager's factory() and `tiers` the fee tiers it answers
+   * feeAmountTickSpacing() for, both read on-chain 2026-12-28 (yield-ideas.js).
+   *
    * Each DEX's NonfungiblePositionManager. All three take the same collect,
    * increaseLiquidity and multicall calldata (Switch is an Algebra fork, but
    * its structs, positions() offsets for token0/token1 and increaseLiquidity
@@ -85,19 +104,23 @@
    * WETH9() were read on-chain 2026-09-25.
    */
   const DEXES = {
-    '9mm': { label: '9mm', chain: 'pulsechain', nfpm: '0xcc05bf158202b4f461ede8843d76dcd7bbad07f2' },
+    '9mm': { label: '9mm', chain: 'pulsechain', nfpm: '0xcc05bf158202b4f461ede8843d76dcd7bbad07f2',
+      factory: '0xe50dbdc88e87a2c92984d794bcf3d1d76f619c68', tiers: [100, 500, 2500, 10000, 20000] },
     // Its subgraph's collectedFeesToken1 is a copy of collectedFeesToken0
     // (2026-09-29), so collected amounts come from on-chain Collect logs.
-    lbs: { label: 'LibertySwap', chain: 'pulsechain', nfpm: '0x19b1347900840e7a299f339868881750918fad91', collectsFromLogs: true },
+    lbs: { label: 'LibertySwap', chain: 'pulsechain', nfpm: '0x19b1347900840e7a299f339868881750918fad91', collectsFromLogs: true,
+      factory: '0x796fcbdc956b85797efe21145aa97599b7fb36a6', tiers: [100, 500, 2500, 10000] },
     // Algebra names its unwrap differently; unwrapWETH9 reverts on it (simulated).
     switch: { label: 'Switch', chain: 'pulsechain', nfpm: '0xbfd64d5f12ec1389460d02861cbbb939b99230c6',
       unwrap: 'unwrapWNativeToken',
       // Its subgraph's collectedFeesToken* is fees only (= collectedToken* -
       // withdrawnToken* on all 11 open positions with withdrawals, 2026-09-29);
       // 9mm's counts withdrawn principal too.
-      feesOnly: true, poolState: 'globalState' },
+      feesOnly: true, poolState: 'globalState',
+      // One pool per pair, looked up without a tier; Algebra's own fee counter names.
+      factory: '0xef72cbccf4a807dfa1fbecd61ddb488ff8a05fa3', tiers: null, feeGrowth: ['algebraGrowth0', 'algebraGrowth1'] },
     univ3: { label: 'Uniswap V3', chain: 'ethereum', nfpm: '0xc36442b4a4522e871399cd717abdd847ab11fe88',
-      factory: '0x1f98431c8ad98523631ae4a59f267346ea31f984' },
+      factory: '0x1f98431c8ad98523631ae4a59f267346ea31f984', tiers: [100, 500, 3000, 10000] },
     // Watergun: 9mm split in 2026-10, 9mm Pro kept PulseChain and every other
     // chain became Watergun (docs.watergun.pro/developers/deployments lists
     // this manager and factory for Ethereum). The contracts did not move. A
@@ -108,7 +131,7 @@
     // tickLower/tickUpper (only { tickIdx } works) and its 80 thin pools make
     // derivedUSD untrustworthy.
     watergun: { label: 'Watergun', chain: 'ethereum', nfpm: '0x290a0376177a172911baba25f6c15e1748f4ae47',
-      factory: '0xcc941d37297534696e963fb624b7593c33afdd7f' },
+      factory: '0xcc941d37297534696e963fb624b7593c33afdd7f', tiers: [100, 500, 2500, 10000, 20000] },
   };
 
   // Selectors, computed with `cast sig`, not recalled.
@@ -127,6 +150,11 @@
     globalState: '0xe76c01e4', // globalState(): Algebra's slot0, same first two words (price, tick)
     feeGrowth0: '0xf3058399', // feeGrowthGlobal0X128()
     feeGrowth1: '0x46141319', // feeGrowthGlobal1X128()
+    algebraGrowth0: '0x6378ae44', // totalFeeGrowth0Token(): Algebra's feeGrowthGlobal0X128
+    algebraGrowth1: '0xecdecf42', // totalFeeGrowth1Token()
+    tickSpacing: '0xd0c93a7c',    // tickSpacing()
+    poolByPair: '0xd9a641e1',     // poolByPair(address,address): Algebra's getPool
+    blockTime: '0x0f28c97d',      // getCurrentBlockTimestamp(), on Multicall3
     symbol: '0x95d89b41',    // symbol()
     decimals: '0x313ce567',  // decimals()
     aggregate3: '0x82ad56cb', // aggregate3((address,bool,bytes)[])
@@ -134,6 +162,7 @@
     unwrapWNativeToken: '0x69bc35b2', // unwrapWNativeToken(uint256,address): Algebra (Switch)
     sweepToken: '0xdf2ab5bb',         // sweepToken(address,uint256,address)
     deposit: '0xd0e30db0',            // deposit(): wrap native into WPLS/WETH
+    withdraw: '0x2e1a7d4d',           // withdraw(uint256): unwrap WPLS/WETH to native
     ownerOf: '0x6352211e',            // ownerOf(uint256)
     safeTransferFrom: '0x42842e0e',   // safeTransferFrom(address,address,uint256): send a position NFT
   };
@@ -307,6 +336,12 @@
     if (reqs.length > 1 && out.every((r) => r.error)
         && !out.some((r) => /revert/i.test(String(r.error && r.error.message)))) {
       throw new Error(url + ' rejected the batch: ' + String(out[0].error.message || '').slice(0, 80));
+    }
+    // A single call (one big Multicall3 read) can be turned away for quota the
+    // same way, as an ordinary error with HTTP 200: that is the node too.
+    if (reqs.length === 1 && out[0].error && (out[0].error.code === 429 || out[0].error.code === -32005
+        || /compute units|rate.?limit|too many requests|throughput/i.test(String(out[0].error.message)))) {
+      throw new Error(new URL(url).host + ' is over its rate limit');
     }
     return out;
   }
@@ -1337,41 +1372,112 @@
   }
 
   /**
-   * How far a compound can go with the wallet's own tokens on top of the fees.
-   * All amounts are raw BigInts. `native` is what may be wrapped for the
-   * wrapped side (index 0 or 1, else -1), already net of the gas reserve.
-   * Liquidity maths is in floats: this drives the confirm-screen preview; the
-   * simulation of the chosen amounts sets what really goes in.
+   * How far a compound or an add can go with the wallet's own tokens on top of
+   * the fees. All amounts are raw BigInts.
+   *
+   * A wrapped side (`wraps[i]` true: WPLS, native WETH, WETH) is 1:1 with the
+   * native coin and with the chain's other wrappers, so it can be paid from any
+   * of them: `native` is the native balance above what is kept for gas, and
+   * `others` the wrappers that are not in this pair ([{ address, name, amount }]).
+   * When both sides are wrappers they draw on one shared pot.
+   *
+   * `native` below zero means the wallet is short of gas by that much. That is
+   * taken off the top, from the other wrappers first and the pair's own after,
+   * and listed in `gasUnwraps`; `gasShort` is what is still missing.
+   *
+   * Fees can't be converted: they arrive in the same transaction that adds them.
+   * Liquidity maths is in floats: this drives previews; the simulation of the
+   * chosen amounts sets what really goes in.
    */
-  function topUpPlan({ sqrtPriceX96, tick, tickLower, tickUpper, fee0, fee1, wallet0, wallet1, native = 0n, wrappedIndex = -1 }) {
+  function topUpPlan({ sqrtPriceX96, tick, tickLower, tickUpper, fee0, fee1, wallet0, wallet1, native = 0n,
+    wraps = [false, false], others = [], addrs = [null, null], names = ['', ''] }) {
     const u = positionAmounts('1000000000000000000', sqrtPriceX96, tick, tickLower, tickUpper);
     const a0 = u.a0 / 1e18, a1 = u.a1 / 1e18; // raw tokens per unit of liquidity
-    const avail0 = fee0 + wallet0 + (wrappedIndex === 0 ? native : 0n);
-    const avail1 = fee1 + wallet1 + (wrappedIndex === 1 ? native : 0n);
+    const use = [wallet0, wallet1]; // what the pair may draw from its own balances
+    const rest = others.map((o) => ({ ...o }));
+    const gasUnwraps = [];
+    let gasShort = native < 0n ? -native : 0n;
+    const cover = (have, src) => {
+      const take = have < gasShort ? have : gasShort;
+      if (take > 0n) { gasUnwraps.push({ ...src, amount: take }); gasShort -= take; }
+      return have - take;
+    };
+    for (const o of rest) o.amount = cover(o.amount, o);
+    for (const i of [0, 1]) if (wraps[i]) use[i] = cover(use[i], { address: addrs[i], name: names[i] });
+    const spare = native > 0n ? native : 0n;
+    const pot = spare + rest.reduce((s, o) => s + o.amount, 0n);
+    const both = wraps[0] && wraps[1];
+    // The most each side could get if the other took nothing.
+    const avail0 = fee0 + use[0] + (wraps[0] ? pot + (both ? use[1] : 0n) : 0n);
+    const avail1 = fee1 + use[1] + (wraps[1] ? pot + (both ? use[0] : 0n) : 0n);
     const cap = (have, per) => (per > 0 ? Number(have) / per : Infinity);
+    const c0 = cap(avail0, a0), c1 = cap(avail1, a1);
     const lFees = Math.min(cap(fee0, a0), cap(fee1, a1));
-    const lMax = Math.min(cap(avail0, a0), cap(avail1, a1));
-    return { a0, a1, fee0, fee1, wallet0, wallet1, native, wrappedIndex, avail0, avail1,
-      lFees: Number.isFinite(lFees) ? lFees : 0, lMax: Number.isFinite(lMax) ? lMax : 0 };
+    let lMax = Math.min(c0, c1);
+    if (both && Number.isFinite(lMax)) {
+      // Shared pot: beyond their fees the two sides together can't use more than it holds.
+      const total = Number(use[0] + use[1] + pot);
+      const drawn = (L) => Math.max(0, a0 * L - Number(fee0)) + Math.max(0, a1 * L - Number(fee1));
+      if (drawn(lMax) > total) {
+        let lo = 0, hi = lMax;
+        for (let k = 0; k < 100; k++) { const mid = (lo + hi) / 2; if (drawn(mid) > total) hi = mid; else lo = mid; }
+        lMax = lo;
+      }
+    }
+    if (gasShort > 0n || !Number.isFinite(lMax)) lMax = 0;
+    const lf = Number.isFinite(lFees) ? lFees : 0;
+    return { a0, a1, fee0, fee1, wallet0, wallet1, use, native: spare, others: rest, wraps, addrs, names, avail0, avail1,
+      gasUnwraps, gasShort, lFees: lf, lMax: Math.max(lMax, gasShort > 0n ? 0 : lf),
+      // Which side runs out first: 0, 1, or null when neither is the odd one out.
+      limit: !Number.isFinite(c0) || !Number.isFinite(c1) || both || c0 === c1 ? null : c0 < c1 ? 0 : 1 };
   }
 
   /**
    * The amounts at slider position t (0 = what the fees alone fill, 1 = the
    * most the wallet allows), and where each comes from: fees first, then the
-   * wallet's tokens, then native wrapped for the wrapped side.
+   * wallet's own tokens, then the native coin, then other wrappers.
+   *
+   * `unwraps` and `deposits` are the conversions to send first, in that order
+   * ([{ address, name, amount }]). Everything unwrapped passes through native.
    */
   function topUpAt(plan, t) {
     const L = plan.lFees + Math.min(1, Math.max(0, t)) * (plan.lMax - plan.lFees);
-    const amt = (per, avail) => { const x = BigInt(Math.floor(L * per)); return x < avail ? x : avail; };
-    const n0 = amt(plan.a0, plan.avail0), n1 = amt(plan.a1, plan.avail1);
-    const split = (n, fee, wallet) => {
-      const fromFees = n < fee ? n : fee;
-      const rest = n - fromFees;
-      const fromWallet = rest < wallet ? rest : wallet;
-      return { fromFees, fromWallet, fromNative: rest - fromWallet };
-    };
-    const s0 = split(n0, plan.fee0, plan.wallet0), s1 = split(n1, plan.fee1, plan.wallet1);
-    return { n0, n1, s0, s1, wrap: plan.wrappedIndex === 0 ? s0.fromNative : plan.wrappedIndex === 1 ? s1.fromNative : 0n };
+    const amt = (per, avail) => { const x = BigInt(Math.floor(Math.max(0, L * per))); return x < avail ? x : avail; };
+    const n = [amt(plan.a0, plan.avail0), amt(plan.a1, plan.avail1)];
+    const fee = [plan.fee0, plan.fee1];
+    const s = [0, 1].map((i) => {
+      const fromFees = n[i] < fee[i] ? n[i] : fee[i], rest = n[i] - fromFees;
+      const fromWallet = rest < plan.use[i] ? rest : plan.use[i];
+      return { fromFees, fromWallet, fromNative: 0n, fromOther: 0n, need: rest - fromWallet };
+    });
+    // Sources for the wrapped sides, in the order they are used.
+    const pots = [{ native: true, amount: plan.native }].concat(plan.others.map((o) => ({ ...o })));
+    for (const i of [0, 1]) {
+      if (plan.wraps[i]) pots.push({ address: plan.addrs[i], name: plan.names[i], amount: plan.use[i] - s[i].fromWallet });
+    }
+    const unwraps = plan.gasUnwraps.map((x) => ({ ...x })), deposits = [];
+    for (const i of [0, 1]) {
+      let need = s[i].need, got = 0n;
+      for (const p of plan.wraps[i] ? pots : []) {
+        if (need === 0n) break;
+        if (p.address === plan.addrs[i] && !p.native) continue; // its own balance is already in fromWallet
+        const take = p.amount < need ? p.amount : need;
+        if (take === 0n) continue;
+        p.amount -= take; need -= take; got += take;
+        if (p.native) s[i].fromNative += take;
+        else {
+          s[i].fromOther += take;
+          const u = unwraps.find((x) => x.address === p.address);
+          if (u) u.amount += take; else unwraps.push({ address: p.address, name: p.name, amount: take });
+        }
+      }
+      n[i] -= need; // float rounding can ask for a few wei more than there is
+      delete s[i].need;
+      if (got > 0n) deposits.push({ address: plan.addrs[i], name: plan.names[i], amount: got });
+    }
+    const sum = (list) => list.reduce((a, x) => a + x.amount, 0n);
+    return { n0: n[0], n1: n[1], s0: s[0], s1: s[1], unwraps, deposits,
+      wrapped: sum(deposits), unwrapped: sum(unwraps), steps: unwraps.length + deposits.length };
   }
 
   /** Apply a slippage tolerance in basis points to a raw amount. */
@@ -1429,11 +1535,11 @@
   }
 
   const api = {
-    CFG, CHAINS, chainOf, DEXES, SEL, MAX128, MAX256, isAddress, keccak256, toChecksum, buildSendData,
+    CFG, CHAINS, chainOf, wrapperOf, DEXES, SEL, MAX128, MAX256, isAddress, keccak256, toChecksum, buildSendData,
     encCollect, encIncrease, encMulticall, decBytesArray, wordsOf, word, addrWord, revertReason,
-    rpcBatch, rpcBatchChunked, rpcCall, ethCall, gql,
+    rpcBatch, rpcBatchChunked, rpcCall, ethCall,
     fetchPositions, fetch9mm, fetchLbs, fetchSwitch, fetchUniswapV3, dexScreenerPrices, decodeSymbol, fetchFees, readAllowance, readPosition,
-    encAggregate3, decAggregate3, multiRead,
+    encAggregate3, decAggregate3, multiRead, toAddr, num, fetchT, gql,
     positionAmounts, poolDay, buildPosition, buildGroups, withSlippage, toUnits, tenureOf, positionHistory,
     buildCompoundData, buildAddData, buildCollectData, decodeIncreaseResult, topUpPlan, topUpAt,
   };
