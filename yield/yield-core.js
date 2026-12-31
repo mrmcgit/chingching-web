@@ -323,8 +323,11 @@
     } finally { clearTimeout(t); }
   }
 
-  // An error that says the node is busy, not that the call was bad.
-  const overQuota = (e) => !!e && (e.code === 429 || e.code === -32005
+  // An error that says the node is busy, not that the call was bad. A revert is
+  // never that, whatever it says: its text is written by the contract, so a
+  // spam token could otherwise sink the batch it shares with real positions.
+  const isRevert = (e) => e.code === 3 || /revert/i.test(String(e.message)) || /^(0x|revert)/i.test(String(e.data || ''));
+  const overQuota = (e) => !!e && !isRevert(e) && (e.code === 429 || e.code === -32005
     || /compute units|rate.?limit|too many requests|throughput/i.test(String(e.message)));
 
   async function rpcBatchOnce(url, reqs) {
@@ -349,7 +352,9 @@
     // or for only some items of a batch. Taking that as an answer would drop
     // those positions without a word, so it counts as the node failing.
     if (out.some((r) => overQuota(r.error))) {
-      throw new Error(new URL(url).host + ' is over its rate limit');
+      const err = new Error(new URL(url).host + ' is over its rate limit');
+      if (out.some((r) => !r.error)) err.partial = out; // better than nothing if every node fails
+      throw err;
     }
     return out;
   }
@@ -363,7 +368,7 @@
    */
   function rpcBatch(reqs, rpcs = CFG.rpcs, hedgeMs = 2500) {
     return new Promise((resolve, reject) => {
-      let started = 0, failed = 0, done = false, lastErr, timer;
+      let started = 0, failed = 0, done = false, lastErr, partial, timer;
       const launch = () => {
         if (done || started >= rpcs.length) return;
         const url = rpcs[started++];
@@ -373,9 +378,9 @@
           if (done) return;
           done = true; clearTimeout(timer); resolve(out);
         }, (e) => {
-          lastErr = e; failed++;
+          lastErr = e; failed++; partial = partial || e.partial;
           if (done) return;
-          if (failed >= rpcs.length) { done = true; clearTimeout(timer); reject(lastErr); }
+          if (failed >= rpcs.length) { done = true; clearTimeout(timer); if (partial) resolve(partial); else reject(lastErr); }
           else launch();
         });
       };
