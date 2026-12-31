@@ -27,7 +27,9 @@
       // so rpc.pulsechain.com stays behind it.
       // LibertySwap's RPC added 2026-11-26: 25-call batch in ~0.3 s, no history.
       // Project Pi's lite RPC is left out here: it answers batches with no results.
-      rpcs: ['https://pulsechain-rpc.publicnode.com', 'https://rpc.pulsechainrpc.com', 'https://rpc.libertyswap.finance', 'https://rpc.pulsechain.com'],
+      // publicnode last since 2026-12-31: it answers 403 to our origin (and only
+      // ours, so a test from localhost does not show it).
+      rpcs: ['https://rpc.pulsechainrpc.com', 'https://rpc.libertyswap.finance', 'https://rpc.pulsechain.com', 'https://pulsechain-rpc.publicnode.com'],
       archiveRpcs: ['https://369.rpc.thirdweb.com', 'https://rpc.pulsechain.com'],
       // eth_getLogs from block 0: rpc.pulsechain.com takes the full range in
       // one call (6 positions' Collect logs in 0.8 s).
@@ -59,7 +61,9 @@
       // as success until rpcBatchOnce learned to reject that), flashbots caps
       // batches too, 1rpc 301s POSTs, llamarpc/merkle/payload send no CORS.
       // drpc stays as the last archive node: the archive read is one call.
-      rpcs: ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io'],
+      // publicnode last since 2026-12-31, as on PulseChain. blastapi limits its
+      // rate and then fails part of a batch: see overQuota.
+      rpcs: ['https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', 'https://ethereum-rpc.publicnode.com'],
       archiveRpcs: ['https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', 'https://eth.drpc.org'],
       multicall3: '0xca11bde05977b3631167028862be2a173976ca11',
       explorerTx: 'https://etherscan.io/tx/',
@@ -319,6 +323,10 @@
     } finally { clearTimeout(t); }
   }
 
+  // An error that says the node is busy, not that the call was bad.
+  const overQuota = (e) => !!e && (e.code === 429 || e.code === -32005
+    || /compute units|rate.?limit|too many requests|throughput/i.test(String(e.message)));
+
   async function rpcBatchOnce(url, reqs) {
     const body = reqs.map((r, i) => ({ jsonrpc: '2.0', id: i, method: r.method, params: r.params }));
     const res = await fetchT(url, {
@@ -337,10 +345,10 @@
         && !out.some((r) => /revert/i.test(String(r.error && r.error.message)))) {
       throw new Error(url + ' rejected the batch: ' + String(out[0].error.message || '').slice(0, 80));
     }
-    // A single call (one big Multicall3 read) can be turned away for quota the
-    // same way, as an ordinary error with HTTP 200: that is the node too.
-    if (reqs.length === 1 && out[0].error && (out[0].error.code === 429 || out[0].error.code === -32005
-        || /compute units|rate.?limit|too many requests|throughput/i.test(String(out[0].error.message)))) {
+    // Over its quota, a node can answer HTTP 200 with an error for a single call
+    // or for only some items of a batch. Taking that as an answer would drop
+    // those positions without a word, so it counts as the node failing.
+    if (out.some((r) => overQuota(r.error))) {
       throw new Error(new URL(url).host + ' is over its rate limit');
     }
     return out;
