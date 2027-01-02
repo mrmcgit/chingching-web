@@ -1496,6 +1496,20 @@
       wrapped: sum(deposits), unwrapped: sum(unwraps), steps: unwraps.length + deposits.length };
   }
 
+  /**
+   * Fees that do not fit the position and so stay in the wallet: how much they
+   * are worth, which coin they are mostly in, and why. `oneSided` means the
+   * position takes none of that coin at this price (out of range); otherwise
+   * too little of the other coin goes in to match it. Null under a cent.
+   */
+  function leftoverFees({ left, used, usd }) {
+    const worth = [0, 1].map((i) => Math.max(0, left[i]) * (usd[i] || 0));
+    const total = worth[0] + worth[1];
+    if (!(total >= 0.01)) return null;
+    const spare = worth[0] > worth[1] ? 0 : 1;
+    return { usd: total, spare, oneSided: !(used[spare] > 0) };
+  }
+
   /** Apply a slippage tolerance in basis points to a raw amount. */
   const withSlippage = (raw, bps) => (raw * BigInt(10000 - bps)) / 10000n;
 
@@ -1557,7 +1571,7 @@
     fetchPositions, fetch9mm, fetchLbs, fetchSwitch, fetchUniswapV3, dexScreenerPrices, decodeSymbol, fetchFees, readAllowance, readPosition,
     encAggregate3, decAggregate3, multiRead, toAddr, num, fetchT, gql,
     positionAmounts, poolDay, buildPosition, buildGroups, withSlippage, toUnits, tenureOf, positionHistory,
-    buildCompoundData, buildAddData, buildCollectData, decodeIncreaseResult, topUpPlan, topUpAt,
+    buildCompoundData, buildAddData, buildCollectData, decodeIncreaseResult, topUpPlan, topUpAt, leftoverFees,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.YieldCore = api;

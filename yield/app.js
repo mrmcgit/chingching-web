@@ -1490,21 +1490,27 @@
     /**
      * The panel at the top: everything going into the position, per token and
      * in total, split between the fees and the wallet. Amounts are token units;
-     * w0/w1 include what is converted for that side; `conv` lists those steps.
+     * w0/w1 include what is converted for that side; `conv` lists those steps;
+     * l0/l1 are the fees that do not fit, which explain a total under the claim.
      */
-    const deposit = ({ a0, a1, f0, f1, w0, w1, conv = [], approx }) => {
+    const deposit = ({ a0, a1, f0, f1, w0, w1, l0, l1, conv = [], approx }) => {
       const feesUsd = f0 * usd0 + f1 * usd1, walletUsd = w0 * usd0 + w1 * usd1, total = feesUsd + walletUsd;
       const fromWallet = w0 > 0 || w1 > 0;
       const from = (f, w, sym) => (!(f > 0 || w > 0) ? 'none at this range'
         : !(w > 0) ? 'all from fees'
           : `${fmtAmt(f)} from fees<br><span class="w">+ ${fmtAmt(w)} ${sym} from your wallet</span>`);
       const fp = total > 0 ? Math.round((feesUsd / total) * 100) : 100;
+      const over = Y.leftoverFees({ left: [l0, l1], used: [a0, a1], usd: [usd0, usd1] });
+      const spare = over && (over.spare ? sym1 : sym0), short = over && (over.spare ? sym0 : sym1);
+      const stays = !over ? '' : `
+        <div class="dep-sub dep-left"><b>${fmtUsd(over.usd)}</b> of your ${fmtUsd(d.claimUsd)} in fees stays in your wallet as ${spare}: ${over.oneSided
+          ? `this position takes only ${short} at the current price` : `there is not enough ${short} going in to match it`}.</div>`;
       return { wallet: fromWallet, html: `
         <div class="dep-h"><span>Going into #${esc(s.t.id)}</span>${fromWallet ? `<span class="dep-badge">+ ${fmtUsd(walletUsd)} from your wallet</span>` : ''}</div>
         <div class="dep-total">${approx ? '≈ ' : ''}${fmtUsd(total)}</div>
         <div class="dep-sub">${fromWallet
           ? `<b>${fmtUsd(feesUsd)}</b> of fees + <b class="w">${fmtUsd(walletUsd)}</b> from your wallet`
-          : 'All of it fees: nothing comes out of your wallet'}${usd0 > 0 && usd1 > 0 ? '' : ' · a token has no price, so the $ total leaves it out'}</div>
+          : 'All of it fees: nothing comes out of your wallet'}${usd0 > 0 && usd1 > 0 ? '' : ' · a token has no price, so the $ total leaves it out'}</div>${stays}
         <div class="dep-tok"><span class="dep-amt">${fmtAmt(a0)}<span class="sym">${sym0}</span></span><span class="dep-from">${from(f0, w0, sym0)}</span></div>
         <div class="dep-tok"><span class="dep-amt">${fmtAmt(a1)}<span class="sym">${sym1}</span></span><span class="dep-from">${from(f1, w1, sym1)}</span></div>
         ${conversionNote(conv)}
@@ -1512,7 +1518,7 @@
           <div class="dep-legend"><span>Fees ${fp}%</span><span>Your wallet ${100 - fp}%</span></div>` : ''}` };
     };
     // Fees only, from the simulation: what the button sends as things stand.
-    const dep0 = mode === 'compound' ? deposit({ a0: s.used0, a1: s.used1, f0: s.used0, f1: s.used1, w0: 0, w1: 0, approx: false }) : null;
+    const dep0 = mode === 'compound' ? deposit({ a0: s.used0, a1: s.used1, f0: s.used0, f1: s.used1, w0: 0, w1: 0, l0: s.left0, l1: s.left1, approx: false }) : null;
     // The preview at slider position t (0..1); the simulation after Confirm sets the real amounts.
     const preview = (t) => {
       const x = Y.topUpAt(tu, t);
@@ -1520,7 +1526,7 @@
       const l0 = units(tu.fee0 - x.s0.fromFees, d0), l1 = units(tu.fee1 - x.s1.fromFees, d1);
       return {
         dep: deposit({ a0: units(x.n0, d0), a1: units(x.n1, d1), f0: units(x.s0.fromFees, d0), f1: units(x.s1.fromFees, d1),
-          w0: units(x.n0 - x.s0.fromFees, d0), w1: units(x.n1 - x.s1.fromFees, d1), conv: conversionWords(g.chain, x), approx: true }),
+          w0: units(x.n0 - x.s0.fromFees, d0), w1: units(x.n1 - x.s1.fromFees, d1), l0, l1, conv: conversionWords(g.chain, x), approx: true }),
         left: `${fmtAmt(Math.max(0, l0))} ${sym0} + ${fmtAmt(Math.max(0, l1))} ${sym1} <span class="sub">· ${fmtUsd(Math.max(0, l0) * usd0 + Math.max(0, l1) * usd1)}</span>`,
         yes: convertLabel(x),
         nativeAfter: d.native ? Number(d.native.after - conversionSpend(tu, x)) / 1e18 : null,
